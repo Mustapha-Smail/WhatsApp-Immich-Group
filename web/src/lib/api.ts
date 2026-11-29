@@ -145,5 +145,6 @@ export const api = {
   resume: () => request<{ paused: boolean }>('POST', '/api/bridge/resume'),
   retryFailed: () => request<{ requeued: number }>('POST', '/api/bridge/retry-failed'),
   rescan: () => request<{ reset: boolean }>('POST', '/api/bridge/rescan'),
+  checkPhone: (phone: string) => request<{ chatId: string; onWhatsApp: boolean | null }>('POST', '/api/whatsapp/check', { phone }),
   checkImmich: () => request<Overview['immich']>('POST', '/api/immich/check'),
 }

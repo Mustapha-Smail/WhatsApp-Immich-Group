@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea'
 import type { Birthday, BirthdayInput } from '@/lib/api'
 import { dayMonth } from '@/lib/format'
+import { formatInternational, toInternational } from '@/lib/phone'
 import { useImportBirthdays } from '@/lib/queries'
 
 const HEADER = 'Nom;Date;Téléphone;Notes'
@@ -23,11 +24,14 @@ export function parseCsv(text: string): Row[] {
     const match = date.match(/^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}))?$/)
     if (!name) return rows.push({ line: index + 1, error: 'nom manquant' })
     if (!match) return rows.push({ line: index + 1, error: `date « ${date} » illisible (attendu JJ/MM ou JJ/MM/AAAA)` })
+    // Numbers without a country code (06…) are read as French.
+    const international = phone ? toInternational(phone, 'FR') : null
+    if (phone && !international) return rows.push({ line: index + 1, error: `numéro « ${phone} » illisible` })
     rows.push({
       line: index + 1,
       input: {
         name, day: Number(match[1]), month: Number(match[2]), year: match[3] ? Number(match[3]) : null,
-        phone: phone || null, notes: notes.join(separator).trim() || null, target: 'group', enabled: true,
+        phone: international, notes: notes.join(separator).trim() || null, target: 'group', enabled: true,
       },
     })
   })
@@ -71,7 +75,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         <DialogHeader>
           <DialogTitle className="font-heading">Importer des anniversaires</DialogTitle>
           <DialogDescription>
-            Une personne par ligne : <code className="rounded bg-muted px-1">Nom;Date;Téléphone;Notes</code>. La date s’écrit 12/03 ou 12/03/1990, le reste est facultatif.
+            Une personne par ligne : <code className="rounded bg-muted px-1">Nom;Date;Téléphone;Notes</code>. La date s’écrit 12/03 ou 12/03/1990, le reste est facultatif. Un numéro sans indicatif (06…) est lu comme français.
           </DialogDescription>
         </DialogHeader>
         <Textarea rows={8} value={text} onChange={e => setText(e.target.value)} className="font-mono text-sm"
@@ -87,7 +91,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <ul className="max-h-40 overflow-y-auto rounded-md border text-sm">
             {valid.map(r => (
               <li key={r.line} className="flex justify-between border-b px-3 py-1.5 last:border-0">
-                <span>{r.input!.name}</span>
+                <span>{r.input!.name}{r.input!.phone && <span className="ml-2 tabular text-muted-foreground">{formatInternational(r.input!.phone)}</span>}</span>
                 <span className="text-muted-foreground">{dayMonth(r.input!.day!, r.input!.month!)}{r.input!.year && ` ${r.input!.year}`}</span>
               </li>
             ))}

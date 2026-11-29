@@ -8,10 +8,11 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { EmojiPicker } from '@/components/emoji-picker'
+import { PhoneInput } from '@/components/phone-input'
 import { WhatsAppBubble } from '@/components/whatsapp-bubble'
 import type { Birthday, BirthdayInput } from '@/lib/api'
 import { MONTHS, daysInMonth, isLeapYear, renderMessage } from '@/lib/format'
-import { useSaveBirthday, useSettings } from '@/lib/queries'
+import { useOverview, useSaveBirthday, useSettings } from '@/lib/queries'
 
 const EMPTY: BirthdayInput = { name: '', month: 1, day: 1, year: null, phone: null, target: 'group', sendTime: null, message: null, notes: null, enabled: true }
 
@@ -26,7 +27,9 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
   const [customMessage, setCustomMessage] = useState(false)
   const save = useSaveBirthday()
   const { data: settings } = useSettings()
+  const { data: overview } = useOverview()
   const messageRef = useRef<HTMLTextAreaElement>(null)
+  const [phoneValid, setPhoneValid] = useState(true)
 
   useEffect(() => {
     if (!open) return
@@ -113,9 +116,9 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
 
             <Field>
               <FieldLabel htmlFor="phone">Téléphone {form.target === 'group' && <span className="font-normal text-muted-foreground">(facultatif)</span>}</FieldLabel>
-              <Input id="phone" type="tel" placeholder="+33 6 12 34 56 78" value={form.phone ?? ''} required={form.target === 'private'}
-                onChange={e => set('phone', e.target.value || null)} />
-              <FieldDescription>Au format international. Nécessaire pour un message privé, et plus tard pour mentionner la personne.</FieldDescription>
+              <PhoneInput id="phone" value={form.phone} onChange={v => set('phone', v)} onValidityChange={setPhoneValid}
+                required={form.target === 'private'} canCheck={overview?.whatsapp.state === 'ready'} />
+              <FieldDescription>Nécessaire pour un message privé, et plus tard pour mentionner la personne.</FieldDescription>
             </Field>
 
             <Field>
@@ -183,7 +186,7 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
 
         <SheetFooter className="sticky bottom-0 flex-row justify-end border-t bg-background">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Annuler</Button>
-          <Button type="submit" form="birthday-form" disabled={save.isPending}>
+          <Button type="submit" form="birthday-form" disabled={save.isPending || !phoneValid}>
             {birthday ? 'Enregistrer' : 'Ajouter'}
           </Button>
         </SheetFooter>

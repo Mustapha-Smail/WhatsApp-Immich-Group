@@ -65,6 +65,7 @@
  * @typedef {object} MessageSender
  * @property {(chatId: string, text: string) => Promise<{id: string|null}>} sendText  Throws when not sent
  * @property {() => Promise<string|null>} selfChatId  Your own "Message yourself" chat; null when not connected
+ * @property {(chatId: string) => Promise<string|null>} [lidForPhone]  Optional; whether a number has WhatsApp (its LID), read-only
  *
  * @typedef {object} Birthday
  * @property {number} id

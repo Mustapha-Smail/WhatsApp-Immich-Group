@@ -53,7 +53,7 @@ export function createApp(config, deps = {}) {
     birthdays, sender, groupId: config.groupId, timeZone: config.timeZone, logger: logger.child({ component: 'birthdays' }),
   });
   const http = config.ui.port && !config.runOnce
-    ? createHttpServer({ config, jobs, birthdays, scheduler, status, version: VERSION, logger: logger.child({ component: 'web' }) })
+    ? createHttpServer({ config, jobs, birthdays, scheduler, sender, status, version: VERSION, logger: logger.child({ component: 'web' }) })
     : null;
 
   const runBackfill = async () => {

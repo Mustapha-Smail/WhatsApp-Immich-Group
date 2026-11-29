@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import { Moon, Pause, Play, Plus } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from '@/components/ui/command'
 import { useEditor } from '@/components/editor-context'
 import { NAV } from '@/components/nav'
 import { PersonAvatar } from '@/components/person-avatar'
@@ -35,6 +35,8 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} title="Rechercher" description="Aller à une page, une personne ou une action">
+      {/* This shadcn version's CommandDialog doesn't include the cmdk root; items need it. */}
+      <Command>
       <CommandInput placeholder="Rechercher une personne, une page, une action…" />
       <CommandList>
         <CommandEmpty>Aucun résultat.</CommandEmpty>
@@ -66,6 +68,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
           </>
         )}
       </CommandList>
+      </Command>
     </CommandDialog>
   )
 }

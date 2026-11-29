@@ -3,7 +3,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { SendError } from '../../core/birthdayScheduler.js';
-import { DEFAULT_SETTINGS, PLACEHOLDERS, isValidTime, nextOccurrence, validateBirthday } from '../../domain/birthdays.js';
+import { DEFAULT_SETTINGS, PLACEHOLDERS, isValidTime, nextOccurrence, phoneToChatId, validateBirthday } from '../../domain/birthdays.js';
 
 const MONITOR_PATHS = new Set(['/healthz', '/api/homepage']);
 const MONTHS_FR = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
@@ -20,7 +20,7 @@ const MONTHS_FR = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'a
  * @param {import('../../core/birthdayScheduler.js').BirthdayScheduler} deps.scheduler
  * @param {import('../../core/bridgeStatus.js').BridgeStatus} deps.status
  */
-export function createHttpServer({ config, jobs, birthdays, scheduler, status, logger, version, now = Date.now }) {
+export function createHttpServer({ config, jobs, birthdays, scheduler, sender, status, logger, version, now = Date.now }) {
   const { trustedProxies, monitorIps, webDir, immichPublicUrl } = config.ui;
   const app = Fastify({ logger: false, bodyLimit: 1024 * 1024 });
   const timeZone = config.timeZone;
@@ -183,6 +183,15 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, status, l
   app.post('/api/preview/send', async req => {
     requireWhatsApp();
     return scheduler.sendPreview(String(req.body?.text ?? ''));
+  });
+
+  // Read-only: asks WhatsApp whether the number has an account. Sends nothing.
+  app.post('/api/whatsapp/check', async req => {
+    const chatId = phoneToChatId(req.body?.phone);
+    if (!chatId) throw new SendError('Numéro invalide (format international attendu)');
+    requireWhatsApp();
+    if (!sender?.lidForPhone) return { chatId, onWhatsApp: null };
+    return { chatId, onWhatsApp: Boolean(await sender.lidForPhone(chatId)) };
   });
 
   // --- Settings and history ---------------------------------------------------------------------------

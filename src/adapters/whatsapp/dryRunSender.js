@@ -16,6 +16,10 @@ export class DryRunSender {
     return { id: `dry-run:${this.sent.length}` };
   }
 
+  async lidForPhone(chatId) {
+    return `dry-run:${chatId}`;
+  }
+
   async selfChatId() {
     return 'dry-run:self';
   }

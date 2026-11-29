@@ -15,10 +15,14 @@ function setup(env = {}) {
   const jobs = memoryJobs();
   const birthdays = new SqliteBirthdayRepository(':memory:', { now: () => NOW });
   const sent = [];
-  const sender = { async sendText(chatId, text) { sent.push({ chatId, text }); return { id: 'w1' }; }, async selfChatId() { return 'me@c.us'; } };
+  const sender = {
+    async sendText(chatId, text) { sent.push({ chatId, text }); return { id: 'w1' }; },
+    async selfChatId() { return 'me@c.us'; },
+    async lidForPhone(chatId) { return chatId.startsWith('33') ? 'x@lid' : null; },
+  };
   const scheduler = new BirthdayScheduler({ birthdays, sender, groupId: GROUP, timeZone: 'Europe/Paris', logger: silentLogger(), now: () => NOW });
   const status = new BridgeStatus({ library: fakeLibrary(), now: () => NOW });
-  const server = createHttpServer({ config, jobs, birthdays, scheduler, status, logger: silentLogger(), version: 'test', now: () => NOW });
+  const server = createHttpServer({ config, jobs, birthdays, scheduler, sender, status, logger: silentLogger(), version: 'test', now: () => NOW });
   const call = (method, url, { body, ip = PROXY, headers = {} } = {}) => server.inject({
     method, url, remoteAddress: ip, headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
     payload: body === undefined ? undefined : JSON.stringify(body),
@@ -81,6 +85,15 @@ describe('web UI server', () => {
     const res = await t.call('POST', `/api/birthdays/${id}/test`, { body: {} });
     assert.equal(res.json().status, 'sent');
     assert.equal(t.sent[0].chatId, 'me@c.us');
+  });
+
+  it('checks whether a number is on WhatsApp, without sending', async () => {
+    t.status.setWhatsApp({ state: 'ready' });
+    assert.deepEqual((await t.call('POST', '/api/whatsapp/check', { body: { phone: '+33 6 12 34 56 78' } })).json(),
+      { chatId: '33612345678@c.us', onWhatsApp: true });
+    assert.equal((await t.call('POST', '/api/whatsapp/check', { body: { phone: '+213 5 55 12 34 56' } })).json().onWhatsApp, false);
+    assert.equal((await t.call('POST', '/api/whatsapp/check', { body: { phone: '06 12' } })).statusCode, 400);
+    assert.deepEqual(t.sent, []);
   });
 
   it('validates and saves settings', async () => {

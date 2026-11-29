@@ -90,7 +90,7 @@ describe('clearStaleChromiumLocks', () => {
 });
 
 /** Fake whatsapp-web.js: each `initialize` takes the next scripted outcome. */
-function fakeWhatsApp(outcomes, { getChats, evaluate, ...sourceOptions } = {}) {
+function fakeWhatsApp(outcomes, { getChats, evaluate, sendMessage, ...sourceOptions } = {}) {
   class Message {
     constructor(client, data) {
       Object.assign(this, { id: data.id, hasMedia: Boolean(data.directPath), from: data.from, to: data.to,
@@ -122,6 +122,7 @@ function fakeWhatsApp(outcomes, { getChats, evaluate, ...sourceOptions } = {}) {
       this.emit('ready');
     }
     async getChats() { return getChats ? getChats() : []; }
+    async sendMessage(chatId, text, options) { return sendMessage?.(chatId, text, options); }
     async destroy() { this.destroyed = true; }
   }
   const logger = silentLogger();
@@ -331,5 +332,41 @@ describe('WhatsApp error helpers', () => {
     assert.equal(wrapped.cause.message, 'r: r');
     const clear = new Error('WHATSAPP_GROUP_ID x is not a group');
     assert.equal(explainWhatsAppError(clear, 'x'), clear);
+  });
+});
+
+describe('WhatsAppSource.sendText', () => {
+  const sent = { id: { _serialized: 'true_x@lid_ABC', fromMe: true } };
+
+  it('sends without marking the chat as read', async () => {
+    const calls = [];
+    const { source } = fakeWhatsApp(['ok'], { sendMessage: (...args) => { calls.push(args); return sent; } });
+    await source.connect();
+    assert.deepEqual(await source.sendText('g@g.us', 'Bonjour'), { id: 'true_x@lid_ABC' });
+    assert.deepEqual(calls, [['g@g.us', 'Bonjour', { sendSeen: false, linkPreview: false }]]);
+  });
+
+  it('retries a phone-number chat through its LID when WhatsApp does not find it', async () => {
+    const targets = [];
+    const { source } = fakeWhatsApp(['ok'], {
+      sendMessage: chatId => { targets.push(chatId); return chatId.endsWith('@lid') ? sent : undefined; },
+      evaluate: async (fn, chatId) => (fn.name === 'lidForPhoneInPage' ? `lid-of-${chatId.split('@')[0]}@lid` : null),
+    });
+    await source.connect();
+    await source.sendText('33612345678@c.us', 'Coucou');
+    assert.deepEqual(targets, ['33612345678@c.us', 'lid-of-33612345678@lid']);
+  });
+
+  it('says so when a number has no WhatsApp account', async () => {
+    const { source } = fakeWhatsApp(['ok'], { sendMessage: () => undefined, evaluate: async () => null });
+    await source.connect();
+    await assert.rejects(source.sendText('33600000000@c.us', 'x'), /n'a pas de compte WhatsApp/);
+  });
+
+  it('uses your LID for "Message yourself", falling back to the phone id', async () => {
+    const { source } = fakeWhatsApp(['ok'], { evaluate: async fn => (fn.name === 'selfChatInPage' ? 'me@lid' : null) });
+    assert.equal(await source.selfChatId(), null, 'not connected yet');
+    await source.connect();
+    assert.equal(await source.selfChatId(), 'me@lid');
   });
 });

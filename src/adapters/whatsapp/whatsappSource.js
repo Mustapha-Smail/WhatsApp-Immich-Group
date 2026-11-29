@@ -134,6 +134,26 @@ export async function requestHistoryInPage(chatId) {
   return { requested: true, endOfHistory: false, transferType };
 }
 
+/**
+ * Runs inside WhatsApp Web: your own account's chat id. WhatsApp now keys "Message yourself" by your LID;
+ * the phone-number id (…@c.us) is no longer found for it.
+ */
+export function selfChatInPage() {
+  const me = window.require('WAWebUserPrefsMeUser');
+  const lid = me.getMaybeMeLidUser?.();
+  const pn = me.getMaybeMePnUser?.();
+  return (lid ?? pn)?._serialized ?? null;
+}
+
+/**
+ * Runs inside WhatsApp Web: the LID of a phone number (…@c.us), asking WhatsApp's servers when the
+ * number isn't a known contact. Null when the number has no WhatsApp account. Never sends anything.
+ */
+export async function lidForPhoneInPage(chatId) {
+  const { lid } = await window.WWebJS.enforceLidAndPnRetrieval(chatId);
+  return lid?._serialized ?? null;
+}
+
 const TRANSFER_STATES = {
   0: { state: 'more-on-phone' },
   1: { state: 'none-left', detail: 'The phone has no older history for this group' },
@@ -420,20 +440,45 @@ export class WhatsAppSource {
    */
   async sendText(chatId, text) {
     if (!this.#client || !this.#ready) throw new Error('WhatsApp is not connected');
-    let message;
-    try {
-      message = await this.#client.sendMessage(chatId, text, { sendSeen: false, linkPreview: false });
-    } catch (err) {
-      throw explainWhatsAppError(err, 'the message');
+    let message = await this.#send(chatId, text);
+    // Chats are increasingly keyed by LID: a phone-number id may not find a chat that exists.
+    if (!message && chatId.endsWith('@c.us')) {
+      const lid = await this.lidForPhone(chatId);
+      if (!lid) throw new Error(`${chatId.split('@')[0]} n'a pas de compte WhatsApp`);
+      this.logger.info('Sending to the LID of a phone number', { chat: chatId, lid });
+      message = await this.#send(lid, text);
     }
     if (!message) throw new Error(`WhatsApp chat ${chatId} not found`);
     return { id: normalizeMessageId(message) ?? null };
   }
 
+  async #send(chatId, text) {
+    try {
+      return await this.#client.sendMessage(chatId, text, { sendSeen: false, linkPreview: false });
+    } catch (err) {
+      throw explainWhatsAppError(err, 'the message');
+    }
+  }
+
+  /** LID of a phone number's WhatsApp account, or null when it has none. Read-only. */
+  async lidForPhone(chatId) {
+    if (!this.#client || !this.#ready) throw new Error('WhatsApp is not connected');
+    try {
+      return await this.#client.pupPage.evaluate(lidForPhoneInPage, chatId);
+    } catch (err) {
+      throw explainWhatsAppError(err, 'the number lookup');
+    }
+  }
+
   /** Your own "Message yourself" chat, used for test sends. */
   async selfChatId() {
-    if (!this.#ready) return null;
-    return this.#client?.info?.wid?._serialized ?? null;
+    if (!this.#ready || !this.#client) return null;
+    try {
+      return (await this.#client.pupPage.evaluate(selfChatInPage)) ?? this.#client.info?.wid?._serialized ?? null;
+    } catch (err) {
+      this.logger.warn('Could not read your own chat id', { err });
+      return this.#client.info?.wid?._serialized ?? null;
+    }
   }
 
   async disconnect() {
