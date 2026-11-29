@@ -134,6 +134,71 @@ export async function requestHistoryInPage(chatId) {
   return { requested: true, endOfHistory: false, transferType };
 }
 
+/**
+ * Runs inside WhatsApp Web: your own account's chat id. WhatsApp now keys "Message yourself" by your LID;
+ * the phone-number id (…@c.us) is no longer found for it.
+ */
+export function selfChatInPage() {
+  const me = window.require('WAWebUserPrefsMeUser');
+  const lid = me.getMaybeMeLidUser?.();
+  const pn = me.getMaybeMePnUser?.();
+  return (lid ?? pn)?._serialized ?? null;
+}
+
+/**
+ * Runs inside WhatsApp Web: the LID of a phone number (…@c.us), asking WhatsApp's servers when the
+ * number isn't a known contact. Null when the number has no WhatsApp account. Never sends anything.
+ */
+export async function lidForPhoneInPage(chatId) {
+  const { lid } = await window.WWebJS.enforceLidAndPnRetrieval(chatId);
+  return lid?._serialized ?? null;
+}
+
+/**
+ * Runs inside WhatsApp Web. Recent builds renamed the message key's `_serialized` to a minified field, so
+ * whatsapp-web.js's sendMessage looks up Msg.get(undefined) and returns nothing although the message was
+ * delivered (whatsapp-web.js#201901, not merged upstream). Restores `_serialized` as a getter on the key's
+ * prototype; the setter keeps builds that still assign it in the constructor working.
+ */
+export function patchMsgKeyInPage() {
+  const proto = window.require('WAWebMsgKey').prototype;
+  if (Object.getOwnPropertyDescriptor(proto, '_serialized')) return false;
+  Object.defineProperty(proto, '_serialized', {
+    configurable: true,
+    get() { return this.toString(); },
+    set(value) { Object.defineProperty(this, '_serialized', { value, writable: true, enumerable: true, configurable: true }); },
+  });
+  return true;
+}
+
+/** Runs inside WhatsApp Web: whether a chat can be opened for this id, without sending anything. */
+export async function findChatInPage(chatId) {
+  try {
+    return Boolean(await window.WWebJS.getChat(chatId, { getAsModel: false }));
+  } catch {
+    return false; // unknown @lid contacts throw (whatsapp-web.js#201939)
+  }
+}
+
+/** Runs inside WhatsApp Web: id of a message we sent to this chat with this text since `since` (Unix s). */
+export async function findSentInPage(chatId, text, since) {
+  let chat;
+  try {
+    chat = await window.WWebJS.getChat(chatId, { getAsModel: false });
+  } catch {
+    return null;
+  }
+  const keyOf = m => m.id._serialized ?? m.id.$1 ?? String(m.id);
+  const sent = chat?.msgs.getModelsArray().slice(-30).reverse().find(m => m.id.fromMe && m.body === text && m.t >= since);
+  return sent ? keyOf(sent) : null;
+}
+
+/** The message may have been sent: never retry it automatically, a duplicate is worse than a gap. */
+export class UncertainSendError extends Error {
+  name = 'UncertainSendError';
+  uncertain = true;
+}
+
 const TRANSFER_STATES = {
   0: { state: 'more-on-phone' },
   1: { state: 'none-left', detail: 'The phone has no older history for this group' },
@@ -238,6 +303,8 @@ export class WhatsAppSource {
   #Message = null;
   #messageHandlers = [];
   #disconnectHandlers = [];
+  #statusHandlers = [];
+  #ready = false;
 
   constructor({ authDir, cacheDir, chromiumPath, protocolTimeoutMs = 600_000, readyTimeoutMs = 300_000, logger,
     connectAttempts = 3, retryDelayMs = 5000, loadLibraries = loadWhatsAppLibraries }) {
@@ -260,11 +327,23 @@ export class WhatsAppSource {
     this.#disconnectHandlers.push(handler);
   }
 
+  /** Login progress for the web UI: {state: 'qr', qr} | {state: 'loading', percent} | {state: 'ready', me} ... */
+  onStatus(handler) {
+    this.#statusHandlers.push(handler);
+  }
+
+  #emitStatus(status) {
+    for (const handler of this.#statusHandlers) handler(status);
+  }
+
   async connect() {
     for (let attempt = 1; ; attempt++) {
       try {
         await this.#connectOnce();
+        this.#ready = true;
         this.logger.info('WhatsApp ready');
+        await this.#patchMsgKey();
+        this.#emitStatus({ state: 'ready', me: this.#client.info?.pushname ?? null });
         return;
       } catch (err) {
         await this.disconnect().catch(() => {});
@@ -297,15 +376,20 @@ export class WhatsAppSource {
     this.#client = client;
 
     client.once('qr', () => this.logger.info('Scan this QR code in WhatsApp > Settings > Linked Devices > Link a Device'));
-    client.on('qr', qr => qrcode.generate(qr, { small: true }));
+    client.on('qr', qr => {
+      qrcode.generate(qr, { small: true });
+      this.#emitStatus({ state: 'qr', qr });
+    });
     // whatsapp-web.js may emit this several times per login.
     client.once('authenticated', () => this.logger.info(
       'WhatsApp authenticated; waiting for WhatsApp Web to load (keep the phone online with WhatsApp open)'));
+    client.on('authenticated', () => this.#emitStatus({ state: 'authenticated' }));
     let lastPercent;
     client.on('loading_screen', percent => {
       if (percent === lastPercent) return;
       lastPercent = percent;
       this.logger.info('Loading WhatsApp Web', { percent });
+      this.#emitStatus({ state: 'loading', percent: Number(percent) || 0 });
     });
     client.on('change_state', state => this.logger.info('WhatsApp state changed', { state }));
     // message_create also fires for messages we send ourselves.
@@ -314,6 +398,8 @@ export class WhatsAppSource {
       if (message) for (const handler of this.#messageHandlers) handler(message);
     });
     client.on('disconnected', reason => {
+      this.#ready = false;
+      this.#emitStatus({ state: 'disconnected', reason: String(reason) });
       for (const handler of this.#disconnectHandlers) handler(String(reason));
     });
 
@@ -394,9 +480,80 @@ export class WhatsAppSource {
     return result;
   }
 
+  /**
+   * Sends a text message. sendSeen is off so the bridge never marks the group as read on your phone.
+   * @implements {import('../../core/ports.js').MessageSender['sendText']}
+   */
+  async sendText(chatId, text) {
+    if (!this.#client || !this.#ready) throw new Error('WhatsApp is not connected');
+    // Everything that can fail safely happens before the send: once it has been attempted, never retry.
+    const target = await this.#resolveChat(chatId);
+    const since = Math.floor(Date.now() / 1000) - 5;
+    const message = await this.#send(target, text);
+    const id = message ? normalizeMessageId(message) : null;
+    if (id) return { id };
+    // sendMessage returns nothing on some builds although the message went out: look for it in the chat.
+    const found = await this.#evaluate(findSentInPage, target, text, since).catch(() => null);
+    if (found) return { id: found };
+    throw new UncertainSendError("WhatsApp n'a pas confirmé l'envoi : vérifiez la discussion avant de renvoyer");
+  }
+
+  /** The id to send to: the chat itself, or the LID of a phone number whose chat is keyed by LID. */
+  async #resolveChat(chatId) {
+    if (await this.#evaluate(findChatInPage, chatId)) return chatId;
+    if (!chatId.endsWith('@c.us')) throw new Error(`WhatsApp chat ${chatId} not found`);
+    const lid = await this.lidForPhone(chatId);
+    if (!lid) throw new Error(`${chatId.split('@')[0]} n'a pas de compte WhatsApp`);
+    if (!(await this.#evaluate(findChatInPage, lid))) throw new Error(`WhatsApp chat ${chatId} not found (LID ${lid} either)`);
+    this.logger.info('Sending to the LID of a phone number', { chat: chatId, lid });
+    return lid;
+  }
+
+  #evaluate(fn, ...args) {
+    return this.#client.pupPage.evaluate(fn, ...args);
+  }
+
+  async #patchMsgKey() {
+    try {
+      if (await this.#evaluate(patchMsgKeyInPage)) this.logger.info('Restored message key ids for WhatsApp Web (whatsapp-web.js#201901)');
+    } catch (err) {
+      this.logger.warn('Could not patch WhatsApp Web message keys; sends will be confirmed from the chat instead', { err });
+    }
+  }
+
+  async #send(chatId, text) {
+    try {
+      return await this.#client.sendMessage(chatId, text, { sendSeen: false, linkPreview: false });
+    } catch (err) {
+      throw explainWhatsAppError(err, 'the message');
+    }
+  }
+
+  /** LID of a phone number's WhatsApp account, or null when it has none. Read-only. */
+  async lidForPhone(chatId) {
+    if (!this.#client || !this.#ready) throw new Error('WhatsApp is not connected');
+    try {
+      return await this.#client.pupPage.evaluate(lidForPhoneInPage, chatId);
+    } catch (err) {
+      throw explainWhatsAppError(err, 'the number lookup');
+    }
+  }
+
+  /** Your own "Message yourself" chat, used for test sends. */
+  async selfChatId() {
+    if (!this.#ready || !this.#client) return null;
+    try {
+      return (await this.#client.pupPage.evaluate(selfChatInPage)) ?? this.#client.info?.wid?._serialized ?? null;
+    } catch (err) {
+      this.logger.warn('Could not read your own chat id', { err });
+      return this.#client.info?.wid?._serialized ?? null;
+    }
+  }
+
   async disconnect() {
     const client = this.#client;
     this.#client = null;
+    this.#ready = false;
     await client?.destroy();
   }
 }

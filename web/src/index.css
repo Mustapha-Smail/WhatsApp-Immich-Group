@@ -1,0 +1,161 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/bricolage-grotesque";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: 'Bricolage Grotesque Variable', var(--font-sans);
+    --color-marigold: var(--marigold);
+    --color-marigold-soft: var(--marigold-soft);
+    --color-marigold-ink: var(--marigold-ink);
+    --color-teal: var(--teal);
+    --color-teal-soft: var(--teal-soft);
+    --color-rose: var(--rose);
+    --color-rose-soft: var(--rose-soft);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Famille: cool paper, ink navy; marigold is reserved for birthday moments, teal for "connected/sent". */
+:root {
+    --background: #F7F8FB;
+    --foreground: #1B2A4A;
+    --card: #FFFFFF;
+    --card-foreground: #1B2A4A;
+    --popover: #FFFFFF;
+    --popover-foreground: #1B2A4A;
+    --primary: #1B2A4A;
+    --primary-foreground: #F7F8FB;
+    --secondary: #ECEFF5;
+    --secondary-foreground: #1B2A4A;
+    --muted: #ECEFF5;
+    --muted-foreground: #5B6478;
+    --accent: #E9EDF6;
+    --accent-foreground: #1B2A4A;
+    --destructive: #C2410C;
+    --border: #E1E5EE;
+    --input: #D7DCE7;
+    --ring: #6B7A9E;
+    --marigold: #F2A93B;
+    --marigold-soft: #FDF1DC;
+    --marigold-ink: #8A5300;
+    --teal: #1F8A70;
+    --teal-soft: #E0F2EC;
+    --rose: #E0607E;
+    --rose-soft: #FBE7EC;
+    --chart-1: #1B2A4A;
+    --chart-2: #F2A93B;
+    --chart-3: #1F8A70;
+    --chart-4: #E0607E;
+    --chart-5: #6B7A9E;
+    --radius: 0.75rem;
+    --sidebar: #EEF1F7;
+    --sidebar-foreground: #1B2A4A;
+    --sidebar-primary: #1B2A4A;
+    --sidebar-primary-foreground: #F7F8FB;
+    --sidebar-accent: #E1E6F1;
+    --sidebar-accent-foreground: #1B2A4A;
+    --sidebar-border: #E1E5EE;
+    --sidebar-ring: #6B7A9E;
+}
+
+.dark {
+    --background: #0F1626;
+    --foreground: #E6EAF3;
+    --card: #162038;
+    --card-foreground: #E6EAF3;
+    --popover: #182340;
+    --popover-foreground: #E6EAF3;
+    --primary: #E6EAF3;
+    --primary-foreground: #0F1626;
+    --secondary: #1E2A47;
+    --secondary-foreground: #E6EAF3;
+    --muted: #1E2A47;
+    --muted-foreground: #9AA5BF;
+    --accent: #22304F;
+    --accent-foreground: #E6EAF3;
+    --destructive: #F0805A;
+    --border: #25324F;
+    --input: #2C3A5B;
+    --ring: #7C8BB0;
+    --marigold: #F5B651;
+    --marigold-soft: #3A2E17;
+    --marigold-ink: #F8CB7F;
+    --teal: #3FBF9B;
+    --teal-soft: #15332E;
+    --rose: #EE7D97;
+    --rose-soft: #3A1E29;
+    --chart-1: #9FB3E0;
+    --chart-2: #F5B651;
+    --chart-3: #3FBF9B;
+    --chart-4: #EE7D97;
+    --chart-5: #7C8BB0;
+    --sidebar: #0C1220;
+    --sidebar-foreground: #E6EAF3;
+    --sidebar-primary: #F5B651;
+    --sidebar-primary-foreground: #0F1626;
+    --sidebar-accent: #1A2540;
+    --sidebar-accent-foreground: #E6EAF3;
+    --sidebar-border: #1E2A47;
+    --sidebar-ring: #7C8BB0;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+@layer base {
+  h1, h2, h3 { font-family: var(--font-heading); letter-spacing: -0.01em; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

@@ -13,16 +13,18 @@ export class DryRunLibrary {
     Object.assign(this, { albumName, logger, probe });
   }
 
-  async verifyAccess() {
+  async verifyAccess({ quiet = false } = {}) {
     if (!this.probe) {
-      this.logger.info('[dry-run] No Immich credentials set; skipping the Immich check');
-      return;
+      if (!quiet) this.logger.info('[dry-run] No Immich credentials set; skipping the Immich check');
+      return { album: null };
     }
     // A dry run should still exercise the WhatsApp side when Immich is misconfigured.
     try {
-      await this.probe.verifyAccess();
+      return await this.probe.verifyAccess({ quiet });
     } catch (err) {
+      if (quiet) throw err;
       this.logger.warn('[dry-run] Immich check failed; a live run would stop here', { err });
+      return { album: null };
     }
   }
 

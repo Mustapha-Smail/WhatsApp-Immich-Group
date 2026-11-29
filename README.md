@@ -2,6 +2,8 @@
 
 Copies every photo and video from one WhatsApp group into an Immich album. It imports the group's available history once, then keeps watching for new media, including what you send yourself.
 
+It can also wish family members a happy birthday in the group, on the day, at a random time within hours you choose, from a web UI. See [Web UI and birthday messages](#web-ui-and-birthday-messages).
+
 > **Read first.** This uses WhatsApp Web through unofficial automation (`whatsapp-web.js`). WhatsApp may restrict accounts that use it. Get your family's consent before archiving shared media.
 
 ## Contents
@@ -12,6 +14,7 @@ Copies every photo and video from one WhatsApp group into an Immich album. It im
 - [2. Run locally](#2-run-locally)
 - [3. Run in production (Docker)](#3-run-in-production-docker)
 - [Operating the bridge](#operating-the-bridge)
+- [Web UI and birthday messages](#web-ui-and-birthday-messages)
 - [Configuration](#configuration)
 - [Development and tests](#development-and-tests)
 - [Troubleshooting](#troubleshooting)
@@ -39,23 +42,28 @@ The code follows a **hexagonal (ports and adapters)** layout. The core logic dep
 src/
 ├── domain/              Pure rules, no I/O
 │   ├── media.js           supported formats, file naming
+│   ├── birthdays.js       dates, Feb 29, time zones, message templates
 │   └── errors.js          permanent vs. retryable failures
 ├── core/                Use cases; they only talk to ports
 │   ├── ports.js           the interfaces (MessageSource, MediaLibrary, JobRepository, MediaStore)
 │   ├── mediaImporter.js   message → queued job
 │   ├── uploadWorker.js    queue → Immich, retries, pause
-│   └── backfill.js        one-off history scan
+│   ├── backfill.js        one-off history scan
+│   ├── birthdayScheduler.js  birthday messages: due checks, at-most-once sends
+│   └── bridgeStatus.js    live status for the web UI
 ├── adapters/            Implementations of the ports
 │   ├── whatsapp/          WhatsApp Web (whatsapp-web.js)
 │   ├── fixtures/          a local folder posing as a WhatsApp group
 │   ├── immich/            Immich REST API, plus a dry-run stand-in
-│   ├── sqlite/            the job queue and settings (with schema migrations)
+│   ├── sqlite/            the job queue, birthdays and settings (with schema migrations)
+│   ├── http/              web UI server and JSON API (Fastify)
 │   └── storage/           pending media files on disk
 ├── app.js               Composition root: picks adapters from config
 ├── config.js            Environment parsing and validation
 ├── logger.js            Structured logs (pretty or JSON)
 ├── main.js              Entrypoint: start, signals, graceful shutdown
 └── cli.js               Control commands (status, pause, resume, ...)
+web/                     The web UI (React, Vite, Tailwind, shadcn/ui), served by the bridge
 ```
 
 To add a feature, put the rule in `core/` and the I/O in a new adapter, then wire it up in `app.js`.
@@ -161,7 +169,7 @@ The bridge imports the available history right away and keeps running. After the
 
 **Upgrading:** replace the files, then `docker compose up -d --build`. Database migrations run automatically, and data from the first version of the bridge is upgraded in place. If that older version ran as root, run the `chown` from step 2 again.
 
-**Backups:** back up `data/`. It contains the WhatsApp session (treat it like a password), the queue, and any media not yet uploaded. Never expose the bridge to the internet; it doesn't need any inbound port.
+**Backups:** back up `data/`. It contains the WhatsApp session (treat it like a password), the queue, and any media not yet uploaded. Never expose the bridge to the internet. Its only inbound port is the optional web UI, which belongs behind a reverse proxy with a login (see [Exposing the UI safely](#exposing-the-ui-safely)).
 
 ## Operating the bridge
 
@@ -179,6 +187,7 @@ npm run ctl <command>                                    # local
 | `resume` | Resumes them |
 | `retry-failed` | Re-queues jobs that failed permanently, e.g. after fixing the API key |
 | `rescan` | Scans the group's history again on the next start; already imported media is skipped |
+| `birthdays` | Upcoming birthdays and the latest birthday messages |
 | `doctor` | Read-only check of configuration, WhatsApp session and Immich access |
 | `import-export <zip>` | Imports what's missing from an iPhone chat export; see [Importing a chat export](#importing-a-chat-export-iphone) |
 
@@ -222,6 +231,63 @@ Everything else is uploaded with the date it was sent and added to the album. Re
 
 To stop everything, including WhatsApp: `docker compose stop bridge`.
 
+## Web UI and birthday messages
+
+The bridge has a web UI (in French) for the family's birthdays and for watching the bridge. It wishes each person a happy birthday in the group, on the day, at a random moment within the hours you choose.
+
+| Page | What it does |
+| --- | --- |
+| Tableau de bord | The next birthday, the bridge's status (WhatsApp, Immich, queue, history), photos imported per month, the latest messages. Shows the QR code when WhatsApp needs linking again. |
+| Anniversaires | List and year calendar. Add, edit, switch off, test, send now, delete. Import or export a CSV (`Nom;Date;Téléphone;Notes`, dates as `12/03` or `12/03/1990`). |
+| Messages | On/off switch, simulation mode, send window, and the message templates, with a live preview and a "send this preview to me" button. |
+| Historique | Every message sent, simulated or tested, with retry for failures. |
+| Pont | Pause and resume uploads, retry failed uploads, rescan history, recent errors. |
+
+Press `⌘K` / `Ctrl-K` anywhere to search people, pages and actions.
+
+**How messages are sent.** Each message goes out at a random moment, to the second, within the send window (09:00–11:00 by default), so wishes don't arrive like clockwork. The moment differs per person and per year, but is fixed in advance, so the UI shows it and restarts don't move it. A person can have their own window, or an exact time (e.g. 00:00). Every 30 seconds the bridge checks for birthdays that are due in `TIMEZONE`. Each person gets their own message or a template picked at random. `{prenom}`, `{age}` and `{nom}` are filled in, and `{age}` is dropped when the birth year is unknown. Feb 29 birthdays are wished on Feb 28 in other years.
+
+- **At most once per person and year.** Each send is recorded before it goes out. If the bridge stops in the middle, the send shows as "Incertain" and is never repeated automatically, so the group never gets a duplicate. Check the group, then use "Envoyer maintenant" if needed.
+- **Missed times are caught up the same day.** If the bridge was down at the planned time, it sends as soon as it's back, but never the next day.
+- **Messages come from your own WhatsApp account**, like the rest of the bridge. Tests and previews go to your "Message yourself" chat, never to the group.
+- **Simulation mode** records what would be sent without sending. Turning it off the same day still sends the real message. Use it for the first days after setting up.
+- `DRY_RUN=true` and the fixtures source never send anything.
+
+### Exposing the UI safely
+
+The UI has no login of its own: put it behind a reverse proxy that handles the login, and set `UI_TRUSTED_PROXIES` to the proxy's address so the bridge refuses everyone else. That way nobody on the LAN can skip the login by calling the port directly. This matters because the UI can post in the family group. The API also only accepts JSON writes, which blocks cross-site form posts.
+
+Example with Traefik and Authelia (file provider):
+
+```yaml
+http:
+  routers:
+    famille:
+      rule: "Host(`famille.example.com`)"
+      service: famille
+      middlewares: ["internal-only", "login-ratelimit", "authelia", "secure-headers"]
+  services:
+    famille:
+      loadBalancer:
+        servers: [{ url: "http://<bridge-host>:8080" }]
+```
+
+and in `.env`: `UI_PORT=8080`, `UI_TRUSTED_PROXIES=<traefik-ip>`.
+
+**Monitoring.** `GET /healthz` returns 200 while WhatsApp is connected, 503 otherwise. `GET /api/homepage` returns a small summary for a [Homepage](https://gethomepage.dev) `customapi` widget (`whatsapp`, `nextBirthday`, `imported`, `pending`, `failed`, `messagesSent`). Addresses in `UI_MONITOR_IPS` may call these two, and only these two, without going through the proxy.
+
+```yaml
+- "Famille":
+    href: https://famille.example.com
+    widget:
+      type: customapi
+      url: http://<bridge-host>:8080/api/homepage
+      mappings:
+        - { field: nextBirthday, label: Prochain anniversaire }
+        - { field: pending, label: En attente }
+        - { field: failed, label: Échecs }
+```
+
 ## Configuration
 
 All settings are environment variables (`.env`). Invalid values are reported together at startup.
@@ -253,7 +319,13 @@ All settings are environment variables (`.env`). Invalid values are reported tog
 | `DATA_DIR` | `./data` (`/data` in Docker) | Session, queue and pending media |
 | `PUPPETEER_EXECUTABLE_PATH` | (Puppeteer's Chrome; Docker: `/usr/bin/chromium`) | Browser used for WhatsApp Web |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
-| `EXPORT_TIMEZONE` | `TZ`, else the system's | Your phone's time zone, for `import-export` dates, e.g. `Europe/Paris` |
+| `TIMEZONE` | `EXPORT_TIMEZONE`, else `Europe/Paris` | Time zone of birthday send times, e.g. `Europe/Paris` |
+| `EXPORT_TIMEZONE` | `TIMEZONE`, `TZ`, else the system's | Your phone's time zone, for `import-export` dates |
+| `UI_PORT` | `0` (no UI) | Port of the web UI, e.g. `8080` |
+| `UI_HOST` | `0.0.0.0` | Address the web UI listens on |
+| `UI_TRUSTED_PROXIES` | (empty = anyone) | Comma-separated addresses allowed to use the UI: your reverse proxy |
+| `UI_MONITOR_IPS` | (empty) | Comma-separated addresses also allowed to read `/healthz` and `/api/homepage` |
+| `IMMICH_PUBLIC_URL` | (empty) | Public Immich address, for "open the album" links |
 | `LOG_FORMAT` | `pretty` | `json` for log collectors (Loki, ELK, ...) |
 
 ## Development and tests
@@ -274,6 +346,15 @@ The tests use Node's built-in runner (`node:test`) and run in about a second. Th
 - the Immich adapter against a fake Immich, including the non-admin endpoint check
 - WhatsApp message mapping
 - end-to-end dry runs, and the CLI
+- birthday dates, time zones and DST, Feb 29, templates, and the scheduler's at-most-once sends
+- the web API: access rules, validation, imports, settings
+
+The web UI lives in `web/`. To work on it, start a bridge with `UI_PORT=8080` (a fixtures dry run is enough), then:
+
+```bash
+npm run dev:web     # Vite on http://localhost:5173, proxying /api to the bridge
+npm run build:web   # what the Docker image does; the bridge serves web/dist
+```
 
 ## Troubleshooting
 
@@ -342,3 +423,4 @@ If WhatsApp Web changes again, a minified error like `r` will point you here. Ch
 - **Deduplication is per WhatsApp message.** Immich also deduplicates identical files per user. The same photo forwarded twice is uploaded once per message, and Immich flags the second as a duplicate.
 - **One bridge per data directory.** Don't run several replicas, or a dry run next to the live bridge, against the same `data/`.
 - If several albums share `ALBUM_NAME`, the first one Immich returns is used.
+- **Birthday mentions** (`@name` in the group) aren't supported yet. Phone numbers are already stored for when they are.

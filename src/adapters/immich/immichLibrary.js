@@ -33,7 +33,11 @@ export class ImmichLibrary {
     Object.assign(this, { url, apiKey, albumName, deviceId, timeoutMs, fetch, logger });
   }
 
-  async verifyAccess() {
+  /**
+   * Read-only check of the URL, key and permissions.
+   * @returns {Promise<{album: {id: string, assetCount: number|null}|null}>} the album, once it exists
+   */
+  async verifyAccess({ quiet = false } = {}) {
     let albums;
     try {
       albums = await this.#request('GET', '/albums');
@@ -43,7 +47,8 @@ export class ImmichLibrary {
       throw new Error(`Cannot reach Immich at ${this.url}: ${err.message}`);
     }
     const album = albums.find(a => a.albumName === this.albumName);
-    this.logger.info('Immich access verified', { album: this.albumName, albumExists: Boolean(album) });
+    if (!quiet) this.logger.info('Immich access verified', { album: this.albumName, albumExists: Boolean(album) });
+    return { album: album ? { id: album.id, assetCount: album.assetCount ?? null } : null };
   }
 
   async upload({ filePath, filename, mimetype, takenAt, deviceAssetId }) {
