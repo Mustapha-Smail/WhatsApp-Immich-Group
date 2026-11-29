@@ -75,7 +75,8 @@
  * @property {number|null} year     Birth year, for the age
  * @property {string|null} phone    International format, needed for private messages
  * @property {'group'|'private'} target
- * @property {string|null} sendTime HH:MM, null = the default time
+ * @property {string|null} sendTime HH:MM, start of the person's own window; null = the shared window
+ * @property {string|null} sendTimeEnd HH:MM, end of the person's own window; null = exactly sendTime
  * @property {string|null} message  Own template, null = one of the shared templates
  * @property {string|null} notes
  * @property {boolean} enabled
@@ -94,7 +95,7 @@
  * @typedef {object} BirthdayRepository  See SqliteBirthdayRepository for the full API.
  * @property {() => Birthday[]} list
  * @property {(id: number) => Birthday|null} get
- * @property {() => {enabled: boolean, defaultTime: string, templates: string[]}} settings
+ * @property {() => {enabled: boolean, simulate: boolean, sendFrom: string, sendTo: string, templates: string[]}} settings
  * @property {(birthdayId: number, year: number, kind?: string) => BirthdaySend|null} findSend
  * @property {(send: object) => BirthdaySend|null} claimSend
  * @property {(id: number, messageId?: string|null) => void} markSent

@@ -9,12 +9,18 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { EmojiPicker } from '@/components/emoji-picker'
 import { PhoneInput } from '@/components/phone-input'
+import { TimeWindowBar, windowLabel } from '@/components/time-window'
 import { WhatsAppBubble } from '@/components/whatsapp-bubble'
 import type { Birthday, BirthdayInput } from '@/lib/api'
-import { MONTHS, daysInMonth, isLeapYear, renderMessage } from '@/lib/format'
+import { MONTHS, daysInMonth, isLeapYear, renderMessage, time } from '@/lib/format'
 import { useOverview, useSaveBirthday, useSettings } from '@/lib/queries'
 
-const EMPTY: BirthdayInput = { name: '', month: 1, day: 1, year: null, phone: null, target: 'group', sendTime: null, message: null, notes: null, enabled: true }
+const EMPTY: BirthdayInput = {
+  name: '', month: 1, day: 1, year: null, phone: null, target: 'group', sendTime: null, sendTimeEnd: null, message: null, notes: null, enabled: true,
+}
+
+type TimeMode = 'shared' | 'window' | 'exact'
+const timeModeOf = (b: BirthdayInput): TimeMode => (!b.sendTime ? 'shared' : b.sendTimeEnd ? 'window' : 'exact')
 
 interface Props {
   open: boolean
@@ -44,6 +50,15 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
   const age = form.year ? (birthday?.next.year ?? thisYear) - form.year : null
   const template = customMessage ? (form.message ?? '') : (settings?.templates[0] ?? '')
   const preview = renderMessage(template, { name: form.name || 'Prénom', age })
+  const timeMode = timeModeOf(form)
+  const setTimeMode = (mode: TimeMode) => setForm(f => ({
+    ...f,
+    sendTime: mode === 'shared' ? null : f.sendTime ?? settings?.sendFrom ?? '09:00',
+    sendTimeEnd: mode === 'window' ? f.sendTimeEnd ?? settings?.sendTo ?? '11:00' : null,
+  }))
+  const windowInvalid = timeMode === 'window' && !!form.sendTime && !!form.sendTimeEnd && form.sendTimeEnd < form.sendTime
+  // The planned moment is only known for what's saved; changing the window moves it.
+  const unchangedTime = birthday && birthday.sendTime === form.sendTime && birthday.sendTimeEnd === form.sendTimeEnd
   const leapWarning = form.month === 2 && form.day === 29 && (form.year == null || isLeapYear(form.year))
 
   const insert = (snippet: string) => {
@@ -68,7 +83,7 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
       <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-lg">
         <SheetHeader className="border-b">
           <SheetTitle className="font-heading text-xl">{birthday ? `Modifier ${birthday.name}` : 'Nouvel anniversaire'}</SheetTitle>
-          <SheetDescription>Le message part dans le groupe famille le jour J, à l’heure choisie.</SheetDescription>
+          <SheetDescription>Le message part dans le groupe famille le jour J, à un moment choisi au hasard dans la plage d’envoi.</SheetDescription>
         </SheetHeader>
 
         <form id="birthday-form" onSubmit={submit} className="flex-1 p-4">
@@ -122,13 +137,36 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
             </Field>
 
             <Field>
-              <FieldLabel htmlFor="time">Heure d’envoi</FieldLabel>
-              <div className="flex items-center gap-2">
-                <Input id="time" type="time" className="w-32 tabular" value={form.sendTime ?? ''} onChange={e => set('sendTime', e.target.value || null)} />
-                {form.sendTime
-                  ? <Button type="button" variant="ghost" size="sm" onClick={() => set('sendTime', null)}>Utiliser l’heure par défaut</Button>
-                  : <span className="text-sm text-muted-foreground">Par défaut : {settings?.defaultTime ?? '09:00'}</span>}
-              </div>
+              <FieldLabel>Heure d’envoi</FieldLabel>
+              <ToggleGroup type="single" variant="outline" value={timeMode} onValueChange={v => v && setTimeMode(v as TimeMode)} className="w-full">
+                <ToggleGroupItem value="shared" className="flex-1">Plage commune</ToggleGroupItem>
+                <ToggleGroupItem value="window" className="flex-1">Sa plage</ToggleGroupItem>
+                <ToggleGroupItem value="exact" className="flex-1">Heure exacte</ToggleGroupItem>
+              </ToggleGroup>
+              {timeMode === 'shared' && (
+                <FieldDescription>Un moment au hasard {windowLabel(settings?.sendFrom ?? '09:00', settings?.sendTo ?? '11:00')}, comme pour tout le monde.</FieldDescription>
+              )}
+              {timeMode === 'window' && (
+                <div className="flex items-center gap-2">
+                  <Input type="time" className="w-28 tabular" aria-label="Début" value={form.sendTime ?? ''} onChange={e => e.target.value && set('sendTime', e.target.value)} />
+                  <span className="text-muted-foreground">à</span>
+                  <Input type="time" className="w-28 tabular" aria-label="Fin" aria-invalid={windowInvalid} value={form.sendTimeEnd ?? ''}
+                    onChange={e => e.target.value && set('sendTimeEnd', e.target.value)} />
+                </div>
+              )}
+              {timeMode === 'exact' && (
+                <div className="flex items-center gap-2">
+                  <Input type="time" className="w-28 tabular" aria-label="Heure exacte" value={form.sendTime ?? ''} onChange={e => e.target.value && set('sendTime', e.target.value)} />
+                  <span className="text-sm text-muted-foreground">Par exemple 00:00 pour être le premier.</span>
+                </div>
+              )}
+              {windowInvalid && <p className="text-sm text-destructive">La fin doit suivre le début.</p>}
+              {birthday && unchangedTime && birthday.next.window.from !== birthday.next.window.to && overview && (
+                <>
+                  <TimeWindowBar from={birthday.next.window.from} to={birthday.next.window.to} at={time(birthday.next.sendAt, overview.timeZone)} />
+                  <FieldDescription>Cette année, le message partira vers {time(birthday.next.sendAt, overview.timeZone)}.</FieldDescription>
+                </>
+              )}
             </Field>
 
             <Field>
@@ -166,7 +204,7 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
 
             <div>
               <p className="mb-2 text-sm font-medium">Aperçu{!customMessage && ' (premier modèle)'}</p>
-              <WhatsAppBubble text={preview} time={form.sendTime ?? settings?.defaultTime} />
+              <WhatsAppBubble text={preview} time={birthday && unchangedTime && overview ? time(birthday.next.sendAt, overview.timeZone) : form.sendTime ?? settings?.sendFrom} />
             </div>
 
             <Field>
@@ -186,7 +224,7 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
 
         <SheetFooter className="sticky bottom-0 flex-row justify-end border-t bg-background">
           <Button variant="outline" onClick={() => onOpenChange(false)}>Annuler</Button>
-          <Button type="submit" form="birthday-form" disabled={save.isPending || !phoneValid}>
+          <Button type="submit" form="birthday-form" disabled={save.isPending || !phoneValid || windowInvalid}>
             {birthday ? 'Enregistrer' : 'Ajouter'}
           </Button>
         </SheetFooter>

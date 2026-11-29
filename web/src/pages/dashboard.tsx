@@ -128,7 +128,7 @@ function NextBirthday({ birthday, data }: { birthday: Birthday; data: Overview }
             <h2 className="mt-1 text-4xl font-bold leading-tight">{birthday.name}</h2>
             <p className="mt-1 text-lg text-muted-foreground">
               {next.age != null ? `fête ses ${next.age} ans` : 'fête son anniversaire'}
-              , message à {sendTime}{birthday.target === 'private' ? ' en privé' : ' dans le groupe'}
+              , message {next.window.from === next.window.to ? 'à' : 'vers'} {sendTime}{birthday.target === 'private' ? ' en privé' : ' dans le groupe'}
             </p>
           </div>
           {sent ? (
@@ -157,7 +157,7 @@ function NoBirthdays() {
           <EmptyHeader>
             <EmptyMedia className="text-5xl">🎂</EmptyMedia>
             <EmptyTitle>Ajoutez le premier anniversaire</EmptyTitle>
-            <EmptyDescription>Le pont souhaitera l’anniversaire dans le groupe famille, le jour J, à l’heure choisie.</EmptyDescription>
+            <EmptyDescription>Le pont souhaitera l’anniversaire dans le groupe famille, le jour J, dans la plage d’envoi choisie.</EmptyDescription>
           </EmptyHeader>
           <EmptyContent><Button onClick={() => openEditor()}><Plus /> Ajouter un anniversaire</Button></EmptyContent>
         </Empty>

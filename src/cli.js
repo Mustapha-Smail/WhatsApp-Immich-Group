@@ -6,7 +6,7 @@ import { SqliteBirthdayRepository } from './adapters/sqlite/sqliteBirthdayReposi
 import { SqliteJobRepository } from './adapters/sqlite/sqliteJobRepository.js';
 import { createExportImport } from './app.js';
 import { loadConfig, shadowedEnvVars } from './config.js';
-import { nextOccurrence } from './domain/birthdays.js';
+import { nextOccurrence, scheduleOptions } from './domain/birthdays.js';
 import { isValidTimeZone } from './domain/time.js';
 import { createLogger } from './logger.js';
 
@@ -35,13 +35,14 @@ const commands = {
     fs.mkdirSync(config.paths.stateDir, { recursive: true });
     const repo = new SqliteBirthdayRepository(config.paths.database);
     const settings = repo.settings();
-    const options = { timeZone: config.timeZone, defaultTime: settings.defaultTime };
-    console.log(`Messages: ${settings.enabled ? 'on' : 'off'}${settings.simulate ? ' (simulation)' : ''}, default time ${settings.defaultTime} ${config.timeZone}`);
+    const options = scheduleOptions(settings, config.timeZone);
+    console.log(`Messages: ${settings.enabled ? 'on' : 'off'}${settings.simulate ? ' (simulation)' : ''}, sent between ${settings.sendFrom} and ${settings.sendTo} ${config.timeZone}`);
     const upcoming = repo.list().map(b => ({ ...b, next: nextOccurrence(b, Date.now(), options) }))
       .sort((a, b) => a.next.daysUntil - b.next.daysUntil);
     for (const b of upcoming) {
       const age = b.next.age == null ? '' : `, ${b.next.age}`;
-      console.log(`  ${b.next.date}  in ${String(b.next.daysUntil).padStart(3)} d  ${b.name}${age}${b.enabled ? '' : ' (off)'}`);
+      const at = new Intl.DateTimeFormat('fr-FR', { timeZone: config.timeZone, hour: '2-digit', minute: '2-digit' }).format(b.next.sendAt);
+      console.log(`  ${b.next.date} ${at}  in ${String(b.next.daysUntil).padStart(3)} d  ${b.name}${age}${b.enabled ? '' : ' (off)'}`);
     }
     if (!upcoming.length) console.log('  No birthdays yet; add them in the web UI.');
     const sends = repo.sends(10);

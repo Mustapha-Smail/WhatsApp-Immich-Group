@@ -11,7 +11,9 @@ export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   // Records what would be sent without sending; the real message still goes out once this is off.
   simulate: false,
-  defaultTime: '09:00',
+  // Each message goes out at a random moment in this window, so wishes don't arrive like clockwork.
+  sendFrom: '09:00',
+  sendTo: '11:00',
   templates: Object.freeze([
     'Joyeux anniversaire {prenom} ! 🎂🎉',
     'Bon anniversaire {prenom} ! 🥳 Toute la famille te souhaite une merveilleuse journée ❤️',
@@ -43,6 +45,11 @@ export function validateBirthday(b, { currentYear = new Date().getUTCFullYear() 
     else if (b.month === 2 && b.day === 29 && !isLeapYear(b.year)) errors.push(`${b.year} n'est pas une année bissextile`);
   }
   if (b.sendTime != null && !isValidTime(b.sendTime)) errors.push("Heure d'envoi invalide (HH:MM)");
+  if (b.sendTimeEnd != null) {
+    if (!isValidTime(b.sendTimeEnd)) errors.push("Heure de fin invalide (HH:MM)");
+    else if (b.sendTime == null) errors.push("Une heure de fin demande une heure de début");
+    else if (isValidTime(b.sendTime) && b.sendTimeEnd < b.sendTime) errors.push("L'heure de fin doit suivre l'heure de début");
+  }
   if (!['group', 'private'].includes(b.target ?? 'group')) errors.push('Destinataire invalide');
   if (b.target === 'private' && !phoneToChatId(b.phone)) errors.push('Un numéro de téléphone est nécessaire pour un message privé');
   if (b.phone && !phoneToChatId(b.phone)) errors.push('Numéro de téléphone invalide (format international, ex. +33 6 12 34 56 78)');
@@ -80,20 +87,48 @@ export function ageIn(birthday, year) {
   return birthday.year == null ? null : year - birthday.year;
 }
 
-/** UTC epoch (ms) at which the birthday message for `year` is due. */
-export function sendInstant(birthday, year, { timeZone, defaultTime }) {
+const minutesOf = time => {
+  const [hour, minute] = time.split(':').map(Number);
+  return hour * 60 + minute;
+};
+
+/** Window in which a person's message goes out: their own (an exact time when it has no end), else the shared one. */
+export function sendWindow(birthday, { sendFrom, sendTo }) {
+  if (birthday.sendTime) return { from: birthday.sendTime, to: birthday.sendTimeEnd ?? birthday.sendTime };
+  return { from: sendFrom, to: sendTo };
+}
+
+/**
+ * Where in its window a person's message falls, in [0, 1). Derived from the person and the year, so it
+ * changes every year but stays put across restarts, and the UI can show it in advance.
+ */
+export function windowPosition(birthdayId, year) {
+  let hash = 0x811c9dc5; // FNV-1a
+  for (const char of `${birthdayId ?? 0}:${year}:birthday`) {
+    hash ^= char.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash / 2 ** 32;
+}
+
+/** UTC epoch (ms) at which the birthday message for `year` is due: a moment in its window, to the second. */
+export function sendInstant(birthday, year, { timeZone, sendFrom, sendTo }) {
   const { month, day } = celebrationDay(birthday, year);
-  const [hour, minute] = (birthday.sendTime ?? defaultTime).split(':').map(Number);
-  return localToUtc({ year, month, day, hour, minute, second: 0 }, timeZone);
+  const window = sendWindow(birthday, { sendFrom, sendTo });
+  const start = minutesOf(window.from);
+  const startMs = localToUtc({ year, month, day, hour: Math.floor(start / 60), minute: start % 60, second: 0 }, timeZone);
+  const spanSeconds = Math.max(0, minutesOf(window.to) - start) * 60;
+  return startMs + Math.floor(windowPosition(birthday.id, year) * (spanSeconds + 1)) * 1000;
 }
 
 const DAY_MS = 86_400_000;
 
 /**
  * Next celebration of the birthday, today included.
- * @returns {{year: number, month: number, day: number, date: string, sendAt: number, age: number|null, daysUntil: number}}
+ * @returns {{year: number, month: number, day: number, date: string, sendAt: number, window: {from: string, to: string},
+ *   age: number|null, daysUntil: number}}
  */
-export function nextOccurrence(birthday, now, { timeZone, defaultTime }) {
+export function nextOccurrence(birthday, now, { timeZone, sendFrom, sendTo }) {
   const today = localParts(now, timeZone);
   let year = today.year;
   let { month, day } = celebrationDay(birthday, year);
@@ -104,7 +139,8 @@ export function nextOccurrence(birthday, now, { timeZone, defaultTime }) {
   const daysUntil = Math.round((Date.UTC(year, month - 1, day) - Date.UTC(today.year, today.month - 1, today.day)) / DAY_MS);
   return {
     year, month, day, date: `${year}-${pad(month)}-${pad(day)}`, daysUntil,
-    sendAt: sendInstant(birthday, year, { timeZone, defaultTime }), age: ageIn(birthday, year),
+    sendAt: sendInstant(birthday, year, { timeZone, sendFrom, sendTo }), window: sendWindow(birthday, { sendFrom, sendTo }),
+    age: ageIn(birthday, year),
   };
 }
 
@@ -112,8 +148,8 @@ export function nextOccurrence(birthday, now, { timeZone, defaultTime }) {
  * The year whose message is due right now, or null. A message is due from its send time until the end of
  * the same local day, so a bridge that was down at the send time catches up later that day, never the next.
  */
-export function dueYear(birthday, now, { timeZone, defaultTime }) {
-  const next = nextOccurrence(birthday, now, { timeZone, defaultTime });
+export function dueYear(birthday, now, options) {
+  const next = nextOccurrence(birthday, now, options);
   return next.daysUntil === 0 && now >= next.sendAt ? next.year : null;
 }
 
@@ -143,12 +179,28 @@ export function pickTemplate(birthday, templates, random = Math.random) {
 /** Merges stored settings over the defaults, dropping anything invalid. */
 export function normalizeSettings(stored = {}) {
   const templates = Array.isArray(stored.templates) ? stored.templates.filter(t => typeof t === 'string' && t.trim()) : null;
+  // Before send windows there was a single `defaultTime`: it becomes the start of a two-hour window.
+  const legacy = isValidTime(stored.defaultTime) ? stored.defaultTime : null;
+  const sendFrom = isValidTime(stored.sendFrom) ? stored.sendFrom : legacy ?? DEFAULT_SETTINGS.sendFrom;
+  let sendTo = isValidTime(stored.sendTo) ? stored.sendTo : legacy ? addMinutes(legacy, 120) : DEFAULT_SETTINGS.sendTo;
+  if (sendTo < sendFrom) sendTo = sendFrom;
   return {
     enabled: typeof stored.enabled === 'boolean' ? stored.enabled : DEFAULT_SETTINGS.enabled,
     simulate: typeof stored.simulate === 'boolean' ? stored.simulate : DEFAULT_SETTINGS.simulate,
-    defaultTime: isValidTime(stored.defaultTime) ? stored.defaultTime : DEFAULT_SETTINGS.defaultTime,
+    sendFrom,
+    sendTo,
     templates: templates?.length ? templates : [...DEFAULT_SETTINGS.templates],
   };
+}
+
+/** The options the date functions take, from the stored settings. */
+export function scheduleOptions(settings, timeZone) {
+  return { timeZone, sendFrom: settings.sendFrom, sendTo: settings.sendTo };
+}
+
+function addMinutes(time, minutes) {
+  const total = Math.min(minutesOf(time) + minutes, 23 * 60 + 59);
+  return `${pad(Math.floor(total / 60))}:${pad(total % 60)}`;
 }
 
 const pad = n => String(n).padStart(2, '0');

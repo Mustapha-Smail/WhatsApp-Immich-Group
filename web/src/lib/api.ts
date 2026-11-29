@@ -6,6 +6,7 @@ export interface Occurrence {
   day: number
   date: string
   sendAt: number
+  window: { from: string; to: string }
   age: number | null
   daysUntil: number
 }
@@ -33,6 +34,7 @@ export interface BirthdayInput {
   phone: string | null
   target: Target
   sendTime: string | null
+  sendTimeEnd: string | null
   message: string | null
   notes: string | null
   enabled: boolean
@@ -49,11 +51,12 @@ export interface Birthday extends BirthdayInput {
 export interface Settings {
   enabled: boolean
   simulate: boolean
-  defaultTime: string
+  sendFrom: string
+  sendTo: string
   templates: string[]
   timeZone: string
   placeholders: Record<string, string>
-  defaults: { templates: string[]; defaultTime: string }
+  defaults: { templates: string[]; sendFrom: string; sendTo: string }
 }
 
 export type WhatsAppState = 'starting' | 'qr' | 'authenticated' | 'loading' | 'ready' | 'disconnected'
@@ -87,7 +90,8 @@ export interface Overview {
   birthdays: {
     enabled: boolean
     simulate: boolean
-    defaultTime: string
+    sendFrom: string
+    sendTo: string
     total: number
     active: number
     upcoming: Birthday[]

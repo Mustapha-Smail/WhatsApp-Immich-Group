@@ -1,5 +1,5 @@
 import { errorMessage } from '../domain/errors.js';
-import { ageIn, dueYear, localParts, nextOccurrence, phoneToChatId, pickTemplate, renderMessage } from '../domain/birthdays.js';
+import { ageIn, dueYear, localParts, nextOccurrence, phoneToChatId, pickTemplate, renderMessage, scheduleOptions } from '../domain/birthdays.js';
 
 export class SendError extends Error {
   name = 'SendError';
@@ -56,7 +56,7 @@ export class BirthdayScheduler {
   async #sendDue() {
     const settings = this.birthdays.settings();
     if (!settings.enabled) return [];
-    const options = { timeZone: this.timeZone, defaultTime: settings.defaultTime };
+    const options = scheduleOptions(settings, this.timeZone);
     const sent = [];
     for (const birthday of this.birthdays.list()) {
       if (!birthday.enabled) continue;
@@ -80,7 +80,7 @@ export class BirthdayScheduler {
     const birthday = this.birthdays.get(birthdayId);
     if (!birthday) throw new SendError('Anniversaire introuvable', 404);
     const settings = this.birthdays.settings();
-    const { year } = nextOccurrence(birthday, this.now(), { timeZone: this.timeZone, defaultTime: settings.defaultTime });
+    const { year } = nextOccurrence(birthday, this.now(), scheduleOptions(settings, this.timeZone));
     const text = renderMessage(pickTemplate(birthday, settings.templates, this.random), { name: birthday.name, age: ageIn(birthday, year) });
     const chatId = kind === 'test' ? await this.#selfChat() : this.chatFor(birthday);
     const send = this.birthdays.claimSend({ birthdayId, name: birthday.name, year, kind, chatId, text });

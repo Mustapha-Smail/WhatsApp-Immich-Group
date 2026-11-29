@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { EmojiPicker } from '@/components/emoji-picker'
 import { PageHeader } from '@/components/page'
+import { TimeWindowBar } from '@/components/time-window'
 import { WhatsAppBubble } from '@/components/whatsapp-bubble'
 import { renderMessage } from '@/lib/format'
 import { useBirthdays, useOverview, useSaveSettings, useSendPreview, useSettings } from '@/lib/queries'
@@ -24,7 +25,8 @@ export function MessagesPage() {
   const save = useSaveSettings()
   const sendPreview = useSendPreview()
   const [templates, setTemplates] = useState<string[]>([])
-  const [defaultTime, setDefaultTime] = useState('09:00')
+  const [sendFrom, setSendFrom] = useState('09:00')
+  const [sendTo, setSendTo] = useState('11:00')
   const [selected, setSelected] = useState(0)
   const [person, setPerson] = useState('sample')
   const refs = useRef<(HTMLTextAreaElement | null)[]>([])
@@ -32,12 +34,14 @@ export function MessagesPage() {
   useEffect(() => {
     if (!settings) return
     setTemplates(settings.templates)
-    setDefaultTime(settings.defaultTime)
+    setSendFrom(settings.sendFrom)
+    setSendTo(settings.sendTo)
   }, [settings])
 
   if (!settings) return <Skeleton className="h-[32rem]" />
 
-  const dirty = defaultTime !== settings.defaultTime || JSON.stringify(templates) !== JSON.stringify(settings.templates)
+  const windowInvalid = sendTo < sendFrom
+  const dirty = sendFrom !== settings.sendFrom || sendTo !== settings.sendTo || JSON.stringify(templates) !== JSON.stringify(settings.templates)
   const people = [SAMPLE, ...(birthdays ?? []).map(b => ({ id: String(b.id), name: b.name, age: b.next.age }))]
   const who = people.find(p => p.id === person) ?? SAMPLE
   const preview = renderMessage(templates[selected] ?? '', who)
@@ -55,7 +59,7 @@ export function MessagesPage() {
       ? (value ? 'Messages automatiques activés' : 'Messages automatiques désactivés')
       : (value ? 'Mode simulation activé' : 'Mode simulation désactivé : les messages partiront pour de vrai')),
   })
-  const submit = () => save.mutate({ templates: templates.filter(t => t.trim()), defaultTime }, { onSuccess: () => toast.success('Messages enregistrés') })
+  const submit = () => save.mutate({ templates: templates.filter(t => t.trim()), sendFrom, sendTo }, { onSuccess: () => toast.success('Messages enregistrés') })
 
   return (
     <div className="space-y-6">
@@ -63,8 +67,8 @@ export function MessagesPage() {
         title="Messages"
         description="Ce que le pont écrit dans le groupe, et quand. Chaque année, un modèle est tiré au hasard, sauf pour les personnes qui ont un message personnalisé."
         actions={dirty && <>
-          <Button variant="outline" onClick={() => { setTemplates(settings.templates); setDefaultTime(settings.defaultTime) }}>Annuler</Button>
-          <Button onClick={submit} disabled={save.isPending}>Enregistrer</Button>
+          <Button variant="outline" onClick={() => { setTemplates(settings.templates); setSendFrom(settings.sendFrom); setSendTo(settings.sendTo) }}>Annuler</Button>
+          <Button onClick={submit} disabled={save.isPending || windowInvalid}>Enregistrer</Button>
         </>}
       />
 
@@ -89,12 +93,25 @@ export function MessagesPage() {
               </div>
               <Switch id="simulate" checked={settings.simulate} onCheckedChange={v => toggle('simulate', v)} />
             </Field>
-            <Field orientation="horizontal" className="py-4 last:pb-0">
-              <div className="flex-1">
-                <FieldLabel htmlFor="time">Heure par défaut</FieldLabel>
-                <FieldDescription>Chaque personne peut avoir sa propre heure. Si le pont était arrêté à cette heure-là, il rattrape l’envoi plus tard dans la journée, jamais le lendemain.</FieldDescription>
+            <Field className="py-4 last:pb-0">
+              <div className="flex flex-wrap items-start gap-4">
+                <div className="min-w-64 flex-1">
+                  <FieldLabel htmlFor="send-from">Plage d’envoi</FieldLabel>
+                  <FieldDescription>
+                    Chaque message part à un moment tiré au hasard dans cette plage, différent pour chaque personne et chaque année, pour ne pas arriver comme une horloge.
+                    Si le pont était arrêté, il rattrape l’envoi plus tard dans la journée, jamais le lendemain.
+                  </FieldDescription>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input id="send-from" type="time" className="w-28 tabular" value={sendFrom} aria-label="Début de la plage"
+                    onChange={e => e.target.value && setSendFrom(e.target.value)} />
+                  <span className="text-muted-foreground">à</span>
+                  <Input type="time" className="w-28 tabular" value={sendTo} aria-label="Fin de la plage" aria-invalid={windowInvalid}
+                    onChange={e => e.target.value && setSendTo(e.target.value)} />
+                </div>
               </div>
-              <Input id="time" type="time" className="w-32 tabular" value={defaultTime} onChange={e => e.target.value && setDefaultTime(e.target.value)} />
+              <TimeWindowBar from={sendFrom} to={windowInvalid ? sendFrom : sendTo} className="max-w-xl" />
+              {windowInvalid && <p className="text-sm text-destructive">La fin de la plage doit suivre son début.</p>}
             </Field>
           </FieldGroup>
         </CardContent>
@@ -148,7 +165,7 @@ export function MessagesPage() {
                 {people.map(p => <SelectItem key={p.id} value={p.id}>{p.id === 'sample' ? 'Exemple : Anna, 36 ans' : `${p.name}${p.age != null ? `, ${p.age} ans` : ''}`}</SelectItem>)}
               </SelectContent>
             </Select>
-            <WhatsAppBubble text={preview} time={defaultTime} />
+            <WhatsAppBubble text={preview} time={sendFrom} />
             <Button variant="outline" className="w-full" disabled={!preview || sendPreview.isPending || overview?.whatsapp.state !== 'ready'} onClick={() => sendPreview.mutate(preview)}>
               <SendIcon /> M’envoyer cet aperçu
             </Button>

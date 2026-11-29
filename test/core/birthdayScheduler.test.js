@@ -30,13 +30,15 @@ describe('BirthdayScheduler', () => {
     clock = at('2026-11-29T08:00:00');
     birthdays = new SqliteBirthdayRepository(':memory:', { now: () => clock });
     sender = fakeSender();
+    // An exact time by default, so tests know when a message is due; windows are tested in the domain.
+    birthdays.saveSettings({ sendFrom: '09:00', sendTo: '09:00' });
     scheduler = new BirthdayScheduler({
       birthdays, sender, groupId: GROUP, timeZone: 'Europe/Paris', logger: silentLogger(), now: () => clock, random: () => 0,
     });
   });
 
   it('sends once on the day, at the configured time, to the group', async () => {
-    birthdays.saveSettings({ defaultTime: '09:00', templates: ['Joyeux anniversaire {prenom}, {age} ans !'] });
+    birthdays.saveSettings({ sendFrom: '09:00', sendTo: '09:00', templates: ['Joyeux anniversaire {prenom}, {age} ans !'] });
     birthdays.create({ name: 'Anna Martin', month: 11, day: 29, year: 1990 });
     birthdays.create({ name: 'Paul', month: 11, day: 30 });
 
@@ -50,6 +52,19 @@ describe('BirthdayScheduler', () => {
     const [send] = birthdays.sends();
     assert.equal(send.status, 'sent');
     assert.equal(send.messageId, 'wamid-1');
+  });
+
+  it('sends once within the window, at the moment chosen for that person', async () => {
+    birthdays.saveSettings({ sendFrom: '09:00', sendTo: '11:00' });
+    birthdays.create({ name: 'Anna', month: 11, day: 29 });
+    const sentAt = [];
+    for (clock = at('2026-11-29T08:59:00'); clock <= at('2026-11-29T11:01:00'); clock += 30_000) {
+      const before = sender.sent.length;
+      await scheduler.tick();
+      if (sender.sent.length > before) sentAt.push(clock);
+    }
+    assert.equal(sentAt.length, 1);
+    assert.ok(sentAt[0] >= at('2026-11-29T09:00:00') && sentAt[0] <= at('2026-11-29T11:00:30'));
   });
 
   it('catches up later the same day, but not the next day', async () => {

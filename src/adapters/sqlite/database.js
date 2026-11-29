@@ -59,6 +59,8 @@ export const MIGRATIONS = [
    );
    CREATE UNIQUE INDEX IF NOT EXISTS birthday_sends_once ON birthday_sends (birthday_id, year) WHERE kind = 'scheduled';
    CREATE INDEX IF NOT EXISTS birthday_sends_recent ON birthday_sends (created_at);`,
+  // v5: a person's own send window ends here; null = an exact time (send_time).
+  'ALTER TABLE birthdays ADD COLUMN send_time_end TEXT;',
 ];
 
 /** Opens the state database and brings its schema up to date. */

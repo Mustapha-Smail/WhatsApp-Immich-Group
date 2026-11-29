@@ -3,7 +3,7 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { SendError } from '../../core/birthdayScheduler.js';
-import { DEFAULT_SETTINGS, PLACEHOLDERS, isValidTime, nextOccurrence, phoneToChatId, validateBirthday } from '../../domain/birthdays.js';
+import { DEFAULT_SETTINGS, PLACEHOLDERS, isValidTime, nextOccurrence, phoneToChatId, scheduleOptions, validateBirthday } from '../../domain/birthdays.js';
 
 const MONITOR_PATHS = new Set(['/healthz', '/api/homepage']);
 const MONTHS_FR = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
@@ -46,7 +46,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
     return reply.code(err.statusCode ?? 500).send({ error: err.message ?? 'Erreur interne' });
   });
 
-  const settingsOptions = () => ({ timeZone, defaultTime: birthdays.settings().defaultTime });
+  const settingsOptions = () => scheduleOptions(birthdays.settings(), timeZone);
   const withNext = (list, at = now()) => {
     const options = settingsOptions();
     const last = birthdays.lastScheduledSends();
@@ -104,7 +104,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
       },
       backfill: { ...jobs.backfillState(), run: status.backfill },
       birthdays: {
-        enabled: settings.enabled, simulate: settings.simulate, defaultTime: settings.defaultTime,
+        enabled: settings.enabled, simulate: settings.simulate, sendFrom: settings.sendFrom, sendTo: settings.sendTo,
         total: all.length, active: all.filter(b => b.enabled).length,
         upcoming: withNext(all.filter(b => b.enabled)).slice(0, 6),
         sendStats: birthdays.sendStats(),
@@ -201,12 +201,16 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
 
   app.put('/api/settings', async req => {
     const body = req.body ?? {};
-    if (body.defaultTime != null && !isValidTime(body.defaultTime)) throw new SendError("Heure d'envoi invalide (HH:MM)");
+    const current = birthdays.settings();
+    for (const key of ['sendFrom', 'sendTo']) {
+      if (body[key] != null && !isValidTime(body[key])) throw new SendError("Heure d'envoi invalide (HH:MM)");
+    }
+    if ((body.sendTo ?? current.sendTo) < (body.sendFrom ?? current.sendFrom)) throw new SendError("La fin de la plage doit suivre son début");
     if (body.templates != null && (!Array.isArray(body.templates) || !body.templates.some(t => String(t).trim()))) {
       throw new SendError('Il faut au moins un modèle de message');
     }
-    const saved = birthdays.saveSettings({ ...birthdays.settings(), ...pick(body, ['enabled', 'simulate', 'defaultTime', 'templates']) });
-    logger.info('Birthday settings updated', { enabled: saved.enabled, simulate: saved.simulate, defaultTime: saved.defaultTime });
+    const saved = birthdays.saveSettings({ ...current, ...pick(body, ['enabled', 'simulate', 'sendFrom', 'sendTo', 'templates']) });
+    logger.info('Birthday settings updated', { enabled: saved.enabled, simulate: saved.simulate, window: `${saved.sendFrom}-${saved.sendTo}` });
     // A changed time or switch may make a message due right away.
     void scheduler.tick();
     return { ...saved, timeZone, placeholders: PLACEHOLDERS, defaults: DEFAULT_SETTINGS };
@@ -281,6 +285,7 @@ export function parseBirthday(body = {}) {
     phone: optionalText(body.phone),
     target: body.target === 'private' ? 'private' : 'group',
     sendTime: optionalText(body.sendTime),
+    sendTimeEnd: optionalText(body.sendTime) ? optionalText(body.sendTimeEnd) : null,
     message: optionalText(body.message),
     notes: optionalText(body.notes),
     enabled: body.enabled !== false,

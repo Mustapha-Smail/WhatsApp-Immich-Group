@@ -19,7 +19,8 @@ import { PageHeader } from '@/components/page'
 import { PersonAvatar } from '@/components/person-avatar'
 import { SendBadge } from '@/components/status'
 import type { Birthday } from '@/lib/api'
-import { MONTHS, countdown, dayMonth } from '@/lib/format'
+import { MONTHS, countdown, dayMonth, time } from '@/lib/format'
+import { windowLabel } from '@/components/time-window'
 import { cn } from '@/lib/utils'
 import { useBirthdays, useDeleteBirthday, useOverview, useSendBirthday, useTestBirthday, useToggleBirthday } from '@/lib/queries'
 
@@ -141,7 +142,16 @@ function BirthdayTable({ birthdays }: { birthdays: Birthday[] }) {
                   {b.next.age != null && <span className="text-muted-foreground">, {b.next.age} ans</span>}
                 </TableCell>
                 <TableCell className="hidden lg:table-cell">
-                  <span className="tabular">{b.sendTime ?? overview?.birthdays.defaultTime}</span>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="tabular underline decoration-dotted decoration-muted-foreground/50 underline-offset-4">
+                        {b.next.window.from === b.next.window.to ? '' : 'vers '}{time(b.next.sendAt, overview?.timeZone)}
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {b.sendTime ? 'Sa plage' : 'Plage commune'} : {windowLabel(b.next.window.from, b.next.window.to)}
+                    </TooltipContent>
+                  </Tooltip>
                   <span className="text-muted-foreground">{b.target === 'private' ? ', en privé' : ', groupe'}</span>
                   {b.message && <Badge variant="outline" className="ml-2">Personnalisé</Badge>}
                 </TableCell>

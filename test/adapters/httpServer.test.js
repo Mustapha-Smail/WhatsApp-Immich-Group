@@ -97,10 +97,11 @@ describe('web UI server', () => {
   });
 
   it('validates and saves settings', async () => {
-    assert.equal((await t.call('PUT', '/api/settings', { body: { defaultTime: '9h' } })).statusCode, 400);
+    assert.equal((await t.call('PUT', '/api/settings', { body: { sendFrom: '9h' } })).statusCode, 400);
+    assert.equal((await t.call('PUT', '/api/settings', { body: { sendFrom: '12:00', sendTo: '10:00' } })).statusCode, 400);
     assert.equal((await t.call('PUT', '/api/settings', { body: { templates: [' '] } })).statusCode, 400);
-    const res = await t.call('PUT', '/api/settings', { body: { defaultTime: '08:15', simulate: true } });
-    assert.equal(res.json().defaultTime, '08:15');
+    const res = await t.call('PUT', '/api/settings', { body: { sendFrom: '08:15', sendTo: '10:45', simulate: true } });
+    assert.deepEqual([res.json().sendFrom, res.json().sendTo], ['08:15', '10:45']);
     assert.equal(t.birthdays.settings().simulate, true);
   });
 

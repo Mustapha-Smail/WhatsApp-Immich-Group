@@ -2,7 +2,7 @@ import { normalizeSettings } from '../../domain/birthdays.js';
 import { openDatabase } from './database.js';
 
 const SETTINGS_KEY = 'birthdays:settings';
-const FIELDS = ['name', 'month', 'day', 'year', 'phone', 'target', 'sendTime', 'message', 'notes', 'enabled'];
+const FIELDS = ['name', 'month', 'day', 'year', 'phone', 'target', 'sendTime', 'sendTimeEnd', 'message', 'notes', 'enabled'];
 
 /** @implements {import('../../core/ports.js').BirthdayRepository} */
 export class SqliteBirthdayRepository {
@@ -16,10 +16,11 @@ export class SqliteBirthdayRepository {
     this.#sql = {
       list: prepare('SELECT * FROM birthdays ORDER BY month, day, name'),
       get: prepare('SELECT * FROM birthdays WHERE id = ?'),
-      insert: prepare(`INSERT INTO birthdays (name, month, day, year, phone, target, send_time, message, notes, enabled, created_at, updated_at)
-                       VALUES (@name, @month, @day, @year, @phone, @target, @sendTime, @message, @notes, @enabled, @now, @now)`),
+      insert: prepare(`INSERT INTO birthdays (name, month, day, year, phone, target, send_time, send_time_end, message, notes, enabled,
+                         created_at, updated_at)
+                       VALUES (@name, @month, @day, @year, @phone, @target, @sendTime, @sendTimeEnd, @message, @notes, @enabled, @now, @now)`),
       update: prepare(`UPDATE birthdays SET name = @name, month = @month, day = @day, year = @year, phone = @phone, target = @target,
-                         send_time = @sendTime, message = @message, notes = @notes, enabled = @enabled, updated_at = @now
+                         send_time = @sendTime, send_time_end = @sendTimeEnd, message = @message, notes = @notes, enabled = @enabled, updated_at = @now
                        WHERE id = @id`),
       remove: prepare('DELETE FROM birthdays WHERE id = ?'),
       findSend: prepare('SELECT * FROM birthday_sends WHERE kind = ? AND birthday_id = ? AND year = ? ORDER BY id DESC LIMIT 1'),
@@ -149,14 +150,14 @@ function toRow(b) {
   row.name = row.name?.trim();
   row.target ??= 'group';
   row.enabled = b.enabled === false ? 0 : 1;
-  for (const field of ['phone', 'message', 'notes', 'sendTime']) if (typeof row[field] === 'string' && !row[field].trim()) row[field] = null;
+  for (const field of ['phone', 'message', 'notes', 'sendTime', 'sendTimeEnd']) if (typeof row[field] === 'string' && !row[field].trim()) row[field] = null;
   return row;
 }
 
 function toBirthday(row) {
   return {
     id: row.id, name: row.name, month: row.month, day: row.day, year: row.year, phone: row.phone, target: row.target,
-    sendTime: row.send_time, message: row.message, notes: row.notes, enabled: Boolean(row.enabled),
+    sendTime: row.send_time, sendTimeEnd: row.send_time_end ?? null, message: row.message, notes: row.notes, enabled: Boolean(row.enabled),
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }

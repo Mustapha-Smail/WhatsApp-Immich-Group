@@ -2,7 +2,7 @@
 
 Copies every photo and video from one WhatsApp group into an Immich album. It imports the group's available history once, then keeps watching for new media, including what you send yourself.
 
-It can also wish family members a happy birthday in the group, on the day and at the time you choose, from a web UI. See [Web UI and birthday messages](#web-ui-and-birthday-messages).
+It can also wish family members a happy birthday in the group, on the day, at a random time within hours you choose, from a web UI. See [Web UI and birthday messages](#web-ui-and-birthday-messages).
 
 > **Read first.** This uses WhatsApp Web through unofficial automation (`whatsapp-web.js`). WhatsApp may restrict accounts that use it. Get your family's consent before archiving shared media.
 
@@ -233,22 +233,22 @@ To stop everything, including WhatsApp: `docker compose stop bridge`.
 
 ## Web UI and birthday messages
 
-The bridge has a web UI (in French) for the family's birthdays and for watching the bridge. It wishes each person a happy birthday in the group, on the day, at the time you choose.
+The bridge has a web UI (in French) for the family's birthdays and for watching the bridge. It wishes each person a happy birthday in the group, on the day, at a random moment within the hours you choose.
 
 | Page | What it does |
 | --- | --- |
 | Tableau de bord | The next birthday, the bridge's status (WhatsApp, Immich, queue, history), photos imported per month, the latest messages. Shows the QR code when WhatsApp needs linking again. |
 | Anniversaires | List and year calendar. Add, edit, switch off, test, send now, delete. Import or export a CSV (`Nom;Date;Téléphone;Notes`, dates as `12/03` or `12/03/1990`). |
-| Messages | On/off switch, simulation mode, default time, and the message templates, with a live preview and a "send this preview to me" button. |
+| Messages | On/off switch, simulation mode, send window, and the message templates, with a live preview and a "send this preview to me" button. |
 | Historique | Every message sent, simulated or tested, with retry for failures. |
 | Pont | Pause and resume uploads, retry failed uploads, rescan history, recent errors. |
 
 Press `⌘K` / `Ctrl-K` anywhere to search people, pages and actions.
 
-**How messages are sent.** Every 30 seconds the bridge checks for birthdays that are due in `TIMEZONE`. Each person gets their own message or a template picked at random. `{prenom}`, `{age}` and `{nom}` are filled in, and `{age}` is dropped when the birth year is unknown. Feb 29 birthdays are wished on Feb 28 in other years.
+**How messages are sent.** Each message goes out at a random moment, to the second, within the send window (09:00–11:00 by default), so wishes don't arrive like clockwork. The moment differs per person and per year, but is fixed in advance, so the UI shows it and restarts don't move it. A person can have their own window, or an exact time (e.g. 00:00). Every 30 seconds the bridge checks for birthdays that are due in `TIMEZONE`. Each person gets their own message or a template picked at random. `{prenom}`, `{age}` and `{nom}` are filled in, and `{age}` is dropped when the birth year is unknown. Feb 29 birthdays are wished on Feb 28 in other years.
 
 - **At most once per person and year.** Each send is recorded before it goes out. If the bridge stops in the middle, the send shows as "Incertain" and is never repeated automatically, so the group never gets a duplicate. Check the group, then use "Envoyer maintenant" if needed.
-- **Missed times are caught up the same day.** If the bridge was down at the send time, it sends as soon as it's back, but never the next day.
+- **Missed times are caught up the same day.** If the bridge was down at the planned time, it sends as soon as it's back, but never the next day.
 - **Messages come from your own WhatsApp account**, like the rest of the bridge. Tests and previews go to your "Message yourself" chat, never to the group.
 - **Simulation mode** records what would be sent without sending. Turning it off the same day still sends the real message. Use it for the first days after setting up.
 - `DRY_RUN=true` and the fixtures source never send anything.
