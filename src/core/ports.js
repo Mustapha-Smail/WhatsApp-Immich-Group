@@ -91,6 +91,7 @@
  * @property {string} text
  * @property {'sending'|'sent'|'simulated'|'uncertain'|'failed'} status
  * @property {string|null} error
+ * @property {string|null} groupId  Shared by the rows of one grouped message
  *
  * @typedef {object} BirthdayRepository  See SqliteBirthdayRepository for the full API.
  * @property {() => Birthday[]} list

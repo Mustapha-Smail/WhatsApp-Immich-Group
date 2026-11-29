@@ -12,7 +12,7 @@ import { PhoneInput } from '@/components/phone-input'
 import { TimeWindowBar, windowLabel } from '@/components/time-window'
 import { WhatsAppBubble } from '@/components/whatsapp-bubble'
 import type { Birthday, BirthdayInput } from '@/lib/api'
-import { MONTHS, daysInMonth, isLeapYear, renderMessage, time } from '@/lib/format'
+import { MONTHS, daysInMonth, isLeapYear, joinNames, renderMessage, time } from '@/lib/format'
 import { useOverview, useSaveBirthday, useSettings } from '@/lib/queries'
 
 const EMPTY: BirthdayInput = {
@@ -168,6 +168,13 @@ export function BirthdaySheet({ open, onOpenChange, birthday }: Props) {
                 </>
               )}
             </Field>
+
+            {birthday && birthday.next.groupWith.length > 0 && (
+              <p className="rounded-lg border border-marigold/50 bg-marigold-soft px-3 py-2 text-sm">
+                Même jour d’anniversaire que {joinNames(birthday.next.groupWith.map(o => o.name))} : un seul message vous souhaitera ensemble, avec les modèles groupés de la page Messages.
+                Un message personnalisé, une heure à part ou un message privé le sortent du groupe.
+              </p>
+            )}
 
             <Field>
               <FieldLabel>Message</FieldLabel>

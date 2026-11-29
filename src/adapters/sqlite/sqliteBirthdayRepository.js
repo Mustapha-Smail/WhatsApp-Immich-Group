@@ -24,8 +24,9 @@ export class SqliteBirthdayRepository {
                        WHERE id = @id`),
       remove: prepare('DELETE FROM birthdays WHERE id = ?'),
       findSend: prepare('SELECT * FROM birthday_sends WHERE kind = ? AND birthday_id = ? AND year = ? ORDER BY id DESC LIMIT 1'),
-      claim: prepare(`INSERT OR IGNORE INTO birthday_sends (birthday_id, name, year, kind, chat_id, text, status, created_at, updated_at)
-                      VALUES (@birthdayId, @name, @year, @kind, @chatId, @text, 'sending', @now, @now)`),
+      claim: prepare(`INSERT OR IGNORE INTO birthday_sends (birthday_id, name, year, kind, chat_id, text, status, group_id, created_at, updated_at)
+                      VALUES (@birthdayId, @name, @year, @kind, @chatId, @text, 'sending', @groupId, @now, @now)`),
+      groupSends: prepare('SELECT * FROM birthday_sends WHERE group_id = ? ORDER BY id'),
       finish: prepare('UPDATE birthday_sends SET status = @status, error = @error, message_id = @messageId, updated_at = @now WHERE id = @id'),
       reopen: prepare(`UPDATE birthday_sends SET status = 'sending', error = NULL, chat_id = @chatId, text = @text, updated_at = @now
                        WHERE id = @id AND status = 'failed'`),
@@ -93,9 +94,26 @@ export class SqliteBirthdayRepository {
    * Records a send as in progress before it happens. For scheduled sends, returns null when one already
    * exists for that person and year, which is what guarantees a single message per birthday.
    */
-  claimSend({ birthdayId, name, year, kind, chatId, text }) {
-    const { changes, lastInsertRowid } = this.#sql.claim.run({ birthdayId, name, year, kind, chatId, text, now: this.now() });
+  claimSend({ birthdayId, name, year, kind, chatId, text, groupId = null }) {
+    const { changes, lastInsertRowid } = this.#sql.claim.run({ birthdayId, name, year, kind, chatId, text, groupId, now: this.now() });
     return changes ? this.getSend(Number(lastInsertRowid)) : null;
+  }
+
+  /**
+   * One grouped message for several people: a row each, sharing a group id, all or none of them claimed in
+   * one transaction. People who already have a send of this kind this year are left out.
+   * @returns {import('../../core/ports.js').BirthdaySend[]} the claimed rows
+   */
+  claimGroupSend(members, { year, kind, chatId, text }) {
+    const groupId = `${kind}:${year}:${members.map(m => m.id).join('-')}:${this.now()}`;
+    return this.#db.transaction(() => members
+      .map(m => this.claimSend({ birthdayId: m.id, name: m.name, year, kind, chatId, text, groupId }))
+      .filter(Boolean))();
+  }
+
+  /** Every row of a grouped send. */
+  groupSends(groupId) {
+    return this.#sql.groupSends.all(groupId).map(toSend);
   }
 
   /** Reuses a failed send for another attempt; null when it isn't failed (any more). */
@@ -165,7 +183,7 @@ function toBirthday(row) {
 function toSend(row) {
   return {
     id: row.id, birthdayId: row.birthday_id, name: row.name, year: row.year, kind: row.kind, chatId: row.chat_id,
-    text: row.text, status: row.status, error: row.error, messageId: row.message_id,
+    text: row.text, status: row.status, error: row.error, messageId: row.message_id, groupId: row.group_id ?? null,
     createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
