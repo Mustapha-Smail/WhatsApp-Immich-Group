@@ -110,6 +110,11 @@ export class SqliteBirthdayRepository {
     this.#sql.finish.run({ id, status: 'simulated', error: null, messageId: null, now: this.now() });
   }
 
+  /** The send may have gone out; it is never retried. */
+  markUncertain(id, error) {
+    this.#sql.finish.run({ id, status: 'uncertain', error, messageId: null, now: this.now() });
+  }
+
   markFailed(id, error) {
     this.#sql.finish.run({ id, status: 'failed', error, messageId: null, now: this.now() });
   }
@@ -129,7 +134,7 @@ export class SqliteBirthdayRepository {
   }
 
   sendStats() {
-    const counts = { sent: 0, failed: 0, sending: 0, simulated: 0 };
+    const counts = { sent: 0, failed: 0, sending: 0, simulated: 0, uncertain: 0 };
     for (const { status, count } of this.#sql.sendStats.all()) counts[status] = count;
     return counts;
   }

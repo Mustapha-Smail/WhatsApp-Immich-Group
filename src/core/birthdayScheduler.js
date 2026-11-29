@@ -128,8 +128,13 @@ export class BirthdayScheduler {
       this.birthdays.markSent(send.id, id ?? null);
       this.logger.info(send.kind === 'test' ? 'Sent test birthday message' : 'Sent birthday message', log);
     } catch (err) {
-      this.birthdays.markFailed(send.id, errorMessage(err));
-      this.logger.error('Birthday message failed', { ...log, err });
+      if (err?.uncertain) {
+        this.birthdays.markUncertain(send.id, errorMessage(err));
+        this.logger.warn('Birthday message may have been sent; not retrying', { ...log, err });
+      } else {
+        this.birthdays.markFailed(send.id, errorMessage(err));
+        this.logger.error('Birthday message failed', { ...log, err });
+      }
     }
     return this.birthdays.getSend(send.id);
   }

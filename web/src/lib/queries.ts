@@ -18,6 +18,7 @@ const fail = (err: Error) => toast.error(err.message)
 function sendToast(send: Send, success: string) {
   if (send.status === 'sent') toast.success(success)
   else if (send.status === 'simulated') toast.info('Simulation : rien n’a été envoyé')
+  else if (send.status === 'uncertain') toast.warning('WhatsApp n’a pas confirmé l’envoi : vérifiez la discussion avant de renvoyer')
   else toast.error(`Échec de l’envoi : ${send.error ?? 'erreur inconnue'}`)
 }
 

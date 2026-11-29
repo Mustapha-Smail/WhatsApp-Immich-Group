@@ -22,9 +22,12 @@ export function whatsappTone(state: WhatsAppState) {
   return 'warn'
 }
 
-/** A send that stayed "sending" for minutes was interrupted: it may or may not have gone out. */
+/**
+ * It may or may not have gone out: WhatsApp didn't confirm it, or the bridge stopped mid-send (still
+ * "sending" minutes later). Never retried, to avoid a duplicate in the group.
+ */
 export function isUncertain(send: Send, now = Date.now()) {
-  return send.status === 'sending' && now - send.updatedAt > 120_000
+  return send.status === 'uncertain' || (send.status === 'sending' && now - send.updatedAt > 120_000)
 }
 
 export function SendBadge({ send }: { send: Send }) {

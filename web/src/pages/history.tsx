@@ -64,10 +64,11 @@ export function HistoryPage() {
                     </span>
                   </div>
                   <p className="max-w-prose whitespace-pre-wrap text-muted-foreground">{send.text}</p>
-                  {send.error && <p className="text-sm text-destructive">{send.error}</p>}
+                  {send.error && send.status === 'failed' && <p className="text-sm text-destructive">{send.error}</p>}
                   {isUncertain(send) && (
                     <p className="text-sm text-marigold-ink">
-                      Le pont s’est arrêté pendant l’envoi. Vérifiez dans le groupe si le message est arrivé : il ne sera pas renvoyé automatiquement, pour éviter un doublon.
+                      {send.status === 'uncertain' ? 'WhatsApp n’a pas confirmé l’envoi.' : 'Le pont s’est arrêté pendant l’envoi.'}{' '}
+                      Vérifiez dans la discussion si le message est arrivé : il ne sera pas renvoyé automatiquement, pour éviter un doublon.
                     </p>
                   )}
                 </div>

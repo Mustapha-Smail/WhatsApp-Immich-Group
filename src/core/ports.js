@@ -63,7 +63,7 @@
  * @property {(name: string) => Promise<void>} remove
  *
  * @typedef {object} MessageSender
- * @property {(chatId: string, text: string) => Promise<{id: string|null}>} sendText  Throws when not sent
+ * @property {(chatId: string, text: string) => Promise<{id: string|null}>} sendText  Throws when not sent; errors with `uncertain: true` may have been sent
  * @property {() => Promise<string|null>} selfChatId  Your own "Message yourself" chat; null when not connected
  * @property {(chatId: string) => Promise<string|null>} [lidForPhone]  Optional; whether a number has WhatsApp (its LID), read-only
  *
@@ -88,7 +88,7 @@
  * @property {'scheduled'|'simulated'|'manual'|'test'} kind
  * @property {string} chatId
  * @property {string} text
- * @property {'sending'|'sent'|'simulated'|'failed'} status
+ * @property {'sending'|'sent'|'simulated'|'uncertain'|'failed'} status
  * @property {string|null} error
  *
  * @typedef {object} BirthdayRepository  See SqliteBirthdayRepository for the full API.
@@ -99,6 +99,7 @@
  * @property {(send: object) => BirthdaySend|null} claimSend
  * @property {(id: number, messageId?: string|null) => void} markSent
  * @property {(id: number) => void} markSimulated
+ * @property {(id: number, error: string) => void} markUncertain
  * @property {(id: number, error: string) => void} markFailed
  */
 export {};

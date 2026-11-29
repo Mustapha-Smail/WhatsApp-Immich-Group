@@ -211,7 +211,7 @@ describe('WhatsAppSource.fetchHistory', () => {
     await source.connect();
     const [message] = await source.fetchHistory('1203@g.us');
     assert.deepEqual(await message.download(), { mimetype: 'image/jpeg', data: Buffer.from('jpeg') });
-    assert.deepEqual(calls[1], ['downloadInPage', 'false_1203@g.us_AC6B_1331@lid', '1203@g.us']);
+    assert.deepEqual(calls.find(c => c[0] === 'downloadInPage'), ['downloadInPage', 'false_1203@g.us_AC6B_1331@lid', '1203@g.us']);
   });
 
   it('counts available media without serializing messages', async () => {
@@ -336,35 +336,68 @@ describe('WhatsApp error helpers', () => {
 });
 
 describe('WhatsAppSource.sendText', () => {
-  const sent = { id: { _serialized: 'true_x@lid_ABC', fromMe: true } };
+  const sent = { id: { $1: 'true_x@lid_ABC', fromMe: true } };
+  // Fake WhatsApp Web: answers each in-page helper by name.
+  const page = ({ chats = ['g@g.us', 'me@lid'], lids = {}, history = null, patched } = {}) => async (fn, ...args) => {
+    switch (fn.name) {
+      case 'patchMsgKeyInPage': if (patched) patched.push(true); return true;
+      case 'findChatInPage': return chats.includes(args[0]);
+      case 'lidForPhoneInPage': return lids[args[0]] ?? null;
+      case 'findSentInPage': return history;
+      case 'selfChatInPage': return 'me@lid';
+      default: return null;
+    }
+  };
+
+  it('restores message key ids once WhatsApp is ready', async () => {
+    const patched = [];
+    const { source } = fakeWhatsApp(['ok'], { evaluate: page({ patched }) });
+    await source.connect();
+    assert.equal(patched.length, 1);
+  });
 
   it('sends without marking the chat as read', async () => {
     const calls = [];
-    const { source } = fakeWhatsApp(['ok'], { sendMessage: (...args) => { calls.push(args); return sent; } });
+    const { source } = fakeWhatsApp(['ok'], { evaluate: page(), sendMessage: (...args) => { calls.push(args); return sent; } });
     await source.connect();
     assert.deepEqual(await source.sendText('g@g.us', 'Bonjour'), { id: 'true_x@lid_ABC' });
     assert.deepEqual(calls, [['g@g.us', 'Bonjour', { sendSeen: false, linkPreview: false }]]);
   });
 
-  it('retries a phone-number chat through its LID when WhatsApp does not find it', async () => {
+  it('switches a phone number to its LID before sending, never after', async () => {
     const targets = [];
     const { source } = fakeWhatsApp(['ok'], {
-      sendMessage: chatId => { targets.push(chatId); return chatId.endsWith('@lid') ? sent : undefined; },
-      evaluate: async (fn, chatId) => (fn.name === 'lidForPhoneInPage' ? `lid-of-${chatId.split('@')[0]}@lid` : null),
+      evaluate: page({ chats: ['x@lid'], lids: { '33612345678@c.us': 'x@lid' } }),
+      sendMessage: chatId => { targets.push(chatId); return sent; },
     });
     await source.connect();
     await source.sendText('33612345678@c.us', 'Coucou');
-    assert.deepEqual(targets, ['33612345678@c.us', 'lid-of-33612345678@lid']);
+    assert.deepEqual(targets, ['x@lid']);
   });
 
-  it('says so when a number has no WhatsApp account', async () => {
-    const { source } = fakeWhatsApp(['ok'], { sendMessage: () => undefined, evaluate: async () => null });
+  it('fails without sending when a number has no WhatsApp account', async () => {
+    const targets = [];
+    const { source } = fakeWhatsApp(['ok'], { evaluate: page({ chats: [] }), sendMessage: chatId => { targets.push(chatId); } });
     await source.connect();
     await assert.rejects(source.sendText('33600000000@c.us', 'x'), /n'a pas de compte WhatsApp/);
+    assert.deepEqual(targets, []);
   });
 
-  it('uses your LID for "Message yourself", falling back to the phone id', async () => {
-    const { source } = fakeWhatsApp(['ok'], { evaluate: async fn => (fn.name === 'selfChatInPage' ? 'me@lid' : null) });
+  it('confirms a send WhatsApp did not return from the chat, and never retries it', async () => {
+    const targets = [];
+    const send = chatId => { targets.push(chatId); return undefined; };
+    const found = fakeWhatsApp(['ok'], { evaluate: page({ history: 'true_me@lid_X' }), sendMessage: send });
+    await found.source.connect();
+    assert.deepEqual(await found.source.sendText('me@lid', 'Aperçu'), { id: 'true_me@lid_X' });
+
+    const lost = fakeWhatsApp(['ok'], { evaluate: page(), sendMessage: send });
+    await lost.source.connect();
+    await assert.rejects(lost.source.sendText('me@lid', 'Aperçu'), err => err.uncertain === true);
+    assert.deepEqual(targets, ['me@lid', 'me@lid'], 'one attempt per send');
+  });
+
+  it('uses your LID for "Message yourself"', async () => {
+    const { source } = fakeWhatsApp(['ok'], { evaluate: page() });
     assert.equal(await source.selfChatId(), null, 'not connected yet');
     await source.connect();
     assert.equal(await source.selfChatId(), 'me@lid');

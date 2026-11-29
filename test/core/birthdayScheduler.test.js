@@ -84,6 +84,18 @@ describe('BirthdayScheduler', () => {
     await assert.rejects(scheduler.retry(failed.id), /échec/);
   });
 
+  it('records a send WhatsApp did not confirm as uncertain, which cannot be retried', async () => {
+    birthdays.create({ name: 'Anna', month: 11, day: 29, sendTime: '07:00' });
+    sender.fail = Object.assign(new Error('pas confirmé'), { uncertain: true });
+    await scheduler.tick();
+    sender.fail = null;
+    await scheduler.tick();
+    const [send] = birthdays.sends();
+    assert.equal(send.status, 'uncertain');
+    await assert.rejects(scheduler.retry(send.id), /échec/);
+    assert.equal(sender.sent.length, 0);
+  });
+
   it('skips disabled people and a disabled feature', async () => {
     birthdays.create({ name: 'Anna', month: 11, day: 29, sendTime: '07:00', enabled: false });
     await scheduler.tick();

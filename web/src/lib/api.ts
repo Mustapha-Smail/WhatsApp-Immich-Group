@@ -18,7 +18,7 @@ export interface Send {
   kind: 'scheduled' | 'simulated' | 'manual' | 'test'
   chatId: string
   text: string
-  status: 'sending' | 'sent' | 'simulated' | 'failed'
+  status: 'sending' | 'sent' | 'simulated' | 'uncertain' | 'failed'
   error: string | null
   messageId: string | null
   createdAt: number
@@ -91,7 +91,7 @@ export interface Overview {
     total: number
     active: number
     upcoming: Birthday[]
-    sendStats: { sent: number; failed: number; sending: number; simulated: number }
+    sendStats: { sent: number; failed: number; sending: number; simulated: number; uncertain: number }
   }
   recentSends: Send[]
 }
