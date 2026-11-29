@@ -238,6 +238,8 @@ export class WhatsAppSource {
   #Message = null;
   #messageHandlers = [];
   #disconnectHandlers = [];
+  #statusHandlers = [];
+  #ready = false;
 
   constructor({ authDir, cacheDir, chromiumPath, protocolTimeoutMs = 600_000, readyTimeoutMs = 300_000, logger,
     connectAttempts = 3, retryDelayMs = 5000, loadLibraries = loadWhatsAppLibraries }) {
@@ -260,11 +262,22 @@ export class WhatsAppSource {
     this.#disconnectHandlers.push(handler);
   }
 
+  /** Login progress for the web UI: {state: 'qr', qr} | {state: 'loading', percent} | {state: 'ready', me} ... */
+  onStatus(handler) {
+    this.#statusHandlers.push(handler);
+  }
+
+  #emitStatus(status) {
+    for (const handler of this.#statusHandlers) handler(status);
+  }
+
   async connect() {
     for (let attempt = 1; ; attempt++) {
       try {
         await this.#connectOnce();
+        this.#ready = true;
         this.logger.info('WhatsApp ready');
+        this.#emitStatus({ state: 'ready', me: this.#client.info?.pushname ?? null });
         return;
       } catch (err) {
         await this.disconnect().catch(() => {});
@@ -297,15 +310,20 @@ export class WhatsAppSource {
     this.#client = client;
 
     client.once('qr', () => this.logger.info('Scan this QR code in WhatsApp > Settings > Linked Devices > Link a Device'));
-    client.on('qr', qr => qrcode.generate(qr, { small: true }));
+    client.on('qr', qr => {
+      qrcode.generate(qr, { small: true });
+      this.#emitStatus({ state: 'qr', qr });
+    });
     // whatsapp-web.js may emit this several times per login.
     client.once('authenticated', () => this.logger.info(
       'WhatsApp authenticated; waiting for WhatsApp Web to load (keep the phone online with WhatsApp open)'));
+    client.on('authenticated', () => this.#emitStatus({ state: 'authenticated' }));
     let lastPercent;
     client.on('loading_screen', percent => {
       if (percent === lastPercent) return;
       lastPercent = percent;
       this.logger.info('Loading WhatsApp Web', { percent });
+      this.#emitStatus({ state: 'loading', percent: Number(percent) || 0 });
     });
     client.on('change_state', state => this.logger.info('WhatsApp state changed', { state }));
     // message_create also fires for messages we send ourselves.
@@ -314,6 +332,8 @@ export class WhatsAppSource {
       if (message) for (const handler of this.#messageHandlers) handler(message);
     });
     client.on('disconnected', reason => {
+      this.#ready = false;
+      this.#emitStatus({ state: 'disconnected', reason: String(reason) });
       for (const handler of this.#disconnectHandlers) handler(String(reason));
     });
 
@@ -394,9 +414,32 @@ export class WhatsAppSource {
     return result;
   }
 
+  /**
+   * Sends a text message. sendSeen is off so the bridge never marks the group as read on your phone.
+   * @implements {import('../../core/ports.js').MessageSender['sendText']}
+   */
+  async sendText(chatId, text) {
+    if (!this.#client || !this.#ready) throw new Error('WhatsApp is not connected');
+    let message;
+    try {
+      message = await this.#client.sendMessage(chatId, text, { sendSeen: false, linkPreview: false });
+    } catch (err) {
+      throw explainWhatsAppError(err, 'the message');
+    }
+    if (!message) throw new Error(`WhatsApp chat ${chatId} not found`);
+    return { id: normalizeMessageId(message) ?? null };
+  }
+
+  /** Your own "Message yourself" chat, used for test sends. */
+  async selfChatId() {
+    if (!this.#ready) return null;
+    return this.#client?.info?.wid?._serialized ?? null;
+  }
+
   async disconnect() {
     const client = this.#client;
     this.#client = null;
+    this.#ready = false;
     await client?.destroy();
   }
 }

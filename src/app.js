@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openIosExport } from './adapters/export/iosChatExport.js';
+import { createHttpServer } from './adapters/http/server.js';
+import { SqliteBirthdayRepository } from './adapters/sqlite/sqliteBirthdayRepository.js';
+import { DryRunSender } from './adapters/whatsapp/dryRunSender.js';
 import { FixtureSource } from './adapters/fixtures/fixtureSource.js';
 import { DryRunLibrary } from './adapters/immich/dryRunLibrary.js';
 import { ImmichLibrary } from './adapters/immich/immichLibrary.js';
@@ -8,10 +11,14 @@ import { SqliteJobRepository } from './adapters/sqlite/sqliteJobRepository.js';
 import { FileMediaStore } from './adapters/storage/fileMediaStore.js';
 import { WhatsAppSource } from './adapters/whatsapp/whatsappSource.js';
 import { Backfill } from './core/backfill.js';
+import { BirthdayScheduler } from './core/birthdayScheduler.js';
+import { BridgeStatus } from './core/bridgeStatus.js';
 import { ExportImporter } from './core/exportImporter.js';
 import { MediaImporter } from './core/mediaImporter.js';
 import { UploadWorker } from './core/uploadWorker.js';
 import { createLogger } from './logger.js';
+
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /**
  * Composition root: the only place that knows which adapters exist.
@@ -35,20 +42,45 @@ export function createApp(config, deps = {}) {
     logger: logger.child({ component: 'backfill' }), ...(deps.sleep && { sleep: deps.sleep }),
   });
 
-  const runBackfill = () => backfill.run().catch(err => {
-    logger.error('Backfill failed; it will be retried on next start', { err });
-    return { status: 'error' };
+  const status = new BridgeStatus({ library });
+  source.onStatus?.(update => status.setWhatsApp(update));
+  const birthdays = deps.birthdays ?? new SqliteBirthdayRepository(config.paths.database);
+  // Dry runs and the fixtures source never send real messages.
+  const sender = deps.sender ?? (config.dryRun || config.source === 'fixtures'
+    ? new DryRunSender({ logger: logger.child({ component: 'birthdays' }) })
+    : source);
+  const scheduler = new BirthdayScheduler({
+    birthdays, sender, groupId: config.groupId, timeZone: config.timeZone, logger: logger.child({ component: 'birthdays' }),
   });
+  const http = config.ui.port && !config.runOnce
+    ? createHttpServer({ config, jobs, birthdays, scheduler, status, version: VERSION, logger: logger.child({ component: 'web' }) })
+    : null;
+
+  const runBackfill = async () => {
+    status.setBackfill('running');
+    const result = await backfill.run().catch(err => {
+      logger.error('Backfill failed; it will be retried on next start', { err });
+      return { status: 'error' };
+    });
+    status.setBackfill(result.status);
+    return result;
+  };
 
   async function start() {
     logger.info('Starting bridge', {
       mode: config.dryRun ? 'dry-run' : 'live', source: config.source, album: config.immich.albumName,
       runOnce: config.runOnce, paused: jobs.isPaused(),
     });
+    // Up first, so the UI can show the QR code and login progress.
+    if (http) {
+      await http.listen({ port: config.ui.port, host: config.ui.host });
+      logger.info('Web UI listening', { port: config.ui.port, trustedProxies: config.ui.trustedProxies.join(',') || 'any' });
+    }
     await library.verifyAccess();
     // Registered before connecting so nothing that arrives during backfill is missed.
     if (config.watchNewMessages && !config.runOnce) source.onMessage(message => void importer.handle(message));
     await source.connect();
+    if (status.whatsapp.state !== 'ready') status.setWhatsApp({ state: 'ready' });
 
     if (!config.groupId) {
       const groups = await source.listGroups();
@@ -63,6 +95,7 @@ export function createApp(config, deps = {}) {
       return { status: 'finished', backfill: backfillResult, jobs: jobs.stats() };
     }
     worker.start();
+    scheduler.start();
     return { status: 'running', backfill: await runBackfill() };
   }
 
@@ -70,14 +103,17 @@ export function createApp(config, deps = {}) {
   function stop() {
     stopping ??= (async () => {
       backfill.stop();
+      await http?.close().catch(err => logger.warn('Error while stopping the web UI', { err }));
+      await scheduler.stop();
       await worker.stop();
       await source.disconnect().catch(err => logger.warn('Error while disconnecting', { err }));
       jobs.close?.();
+      birthdays.close?.();
     })();
     return stopping;
   }
 
-  return { start, stop, jobs, library, source, worker };
+  return { start, stop, jobs, library, source, worker, birthdays, scheduler, status, http };
 }
 
 /**

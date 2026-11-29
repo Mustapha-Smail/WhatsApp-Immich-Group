@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { ImmichLibrary, REQUIRED_PERMISSIONS } from './adapters/immich/immichLibrary.js';
+import { SqliteBirthdayRepository } from './adapters/sqlite/sqliteBirthdayRepository.js';
 import { SqliteJobRepository } from './adapters/sqlite/sqliteJobRepository.js';
 import { createExportImport } from './app.js';
 import { loadConfig, shadowedEnvVars } from './config.js';
+import { nextOccurrence } from './domain/birthdays.js';
 import { isValidTimeZone } from './domain/time.js';
 import { createLogger } from './logger.js';
 
@@ -15,6 +17,7 @@ const USAGE = `Usage: node src/cli.js <command>
   resume        Resume uploads and backfill
   retry-failed  Re-queue jobs that failed permanently
   rescan        Scan the group's history again on next start (already imported media is skipped)
+  birthdays     Upcoming birthdays and recent birthday messages (manage them in the web UI)
   doctor        Check configuration and Immich access (read-only)
   import-export <zip-or-folder> [--dry-run] [--yes] [--timezone Area/City]
                 Import what's missing from an iPhone WhatsApp chat export
@@ -28,6 +31,26 @@ function openJobs(config) {
 }
 
 const commands = {
+  birthdays(config) {
+    fs.mkdirSync(config.paths.stateDir, { recursive: true });
+    const repo = new SqliteBirthdayRepository(config.paths.database);
+    const settings = repo.settings();
+    const options = { timeZone: config.timeZone, defaultTime: settings.defaultTime };
+    console.log(`Messages: ${settings.enabled ? 'on' : 'off'}${settings.simulate ? ' (simulation)' : ''}, default time ${settings.defaultTime} ${config.timeZone}`);
+    const upcoming = repo.list().map(b => ({ ...b, next: nextOccurrence(b, Date.now(), options) }))
+      .sort((a, b) => a.next.daysUntil - b.next.daysUntil);
+    for (const b of upcoming) {
+      const age = b.next.age == null ? '' : `, ${b.next.age}`;
+      console.log(`  ${b.next.date}  in ${String(b.next.daysUntil).padStart(3)} d  ${b.name}${age}${b.enabled ? '' : ' (off)'}`);
+    }
+    if (!upcoming.length) console.log('  No birthdays yet; add them in the web UI.');
+    const sends = repo.sends(10);
+    if (sends.length) console.log('\nRecent messages:');
+    for (const send of sends) {
+      console.log(`  ${new Date(send.createdAt).toISOString().slice(0, 16)}  ${send.status.padEnd(9)} ${send.kind.padEnd(9)} ${send.name}${send.error ? `: ${send.error}` : ''}`);
+    }
+    repo.close();
+  },
   status(config) {
     const jobs = openJobs(config);
     console.log(`Mode:    ${config.dryRun ? 'dry-run' : 'live'} (${config.paths.database})`);
@@ -67,7 +90,7 @@ const commands = {
     const [exportPath] = positionals;
     if (!exportPath) throw new Error('Usage: import-export <zip-or-folder> [--dry-run] [--yes] [--timezone Area/City]');
     // File names carry the phone's local time; containers usually run in UTC.
-    const timeZone = values.timezone ?? process.env.EXPORT_TIMEZONE ?? process.env.TZ
+    const timeZone = values.timezone ?? process.env.EXPORT_TIMEZONE ?? process.env.TIMEZONE ?? process.env.TZ
       ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (!isValidTimeZone(timeZone)) throw new Error(`Unknown time zone: ${timeZone} (use e.g. Europe/Paris)`);
     const dryRun = Boolean(values['dry-run']);
@@ -99,6 +122,14 @@ const commands = {
     if (config.source === 'whatsapp') {
       check(fs.existsSync(config.paths.authDir), fs.existsSync(config.paths.authDir) ? 'WhatsApp session found' : 'No WhatsApp session yet (scan the QR code on first start)');
       if (config.chromiumPath) check(fs.existsSync(config.chromiumPath), `Chromium: ${config.chromiumPath}`);
+    }
+    check(true, `Time zone for birthday messages: ${config.timeZone}`);
+    if (config.ui.port) {
+      check(config.ui.trustedProxies.length > 0, config.ui.trustedProxies.length
+        ? `Web UI on port ${config.ui.port}, only for ${config.ui.trustedProxies.join(', ')}`
+        : `Web UI on port ${config.ui.port} is open to anyone who can reach it (set UI_TRUSTED_PROXIES to your reverse proxy)`);
+      const built = fs.existsSync(`${config.ui.webDir}/index.html`);
+      check(built, built ? 'Web UI files found' : `Web UI files missing in ${config.ui.webDir} (run: npm run build:web)`);
     }
     const { url, apiKey, albumName, deviceId } = config.immich;
     if (url && apiKey) {

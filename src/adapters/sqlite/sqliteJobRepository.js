@@ -1,32 +1,4 @@
-import Database from 'better-sqlite3';
-
-// Append-only. Index i upgrades a database from user_version i to i + 1.
-const MIGRATIONS = [
-  // v1: the original schema, kept so data directories from the first version upgrade in place.
-  `CREATE TABLE IF NOT EXISTS jobs (
-     id TEXT PRIMARY KEY,
-     filename TEXT NOT NULL,
-     mimetype TEXT NOT NULL,
-     timestamp INTEGER NOT NULL,
-     status TEXT NOT NULL DEFAULT 'pending',
-     asset_id TEXT,
-     last_error TEXT
-   );
-   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
-  // v2: retry bookkeeping, so failing jobs back off instead of blocking the queue.
-  `ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
-   ALTER TABLE jobs ADD COLUMN next_attempt_at INTEGER NOT NULL DEFAULT 0;
-   CREATE INDEX IF NOT EXISTS jobs_queue ON jobs (status, next_attempt_at, timestamp);`,
-  // v3: media imported from phone chat exports, keyed by content, so re-running an import resumes.
-  `CREATE TABLE IF NOT EXISTS export_items (
-     sha1 TEXT PRIMARY KEY,
-     name TEXT NOT NULL,
-     taken_at INTEGER NOT NULL,
-     status TEXT NOT NULL,
-     asset_id TEXT,
-     updated_at INTEGER NOT NULL
-   );`,
-];
+import { openDatabase } from './database.js';
 
 const PAUSED_KEY = 'paused';
 
@@ -36,11 +8,7 @@ export class SqliteJobRepository {
   #sql;
 
   constructor(file) {
-    this.#db = new Database(file);
-    this.#db.pragma('journal_mode = WAL');
-    // The control CLI writes to the same file while the bridge runs.
-    this.#db.pragma('busy_timeout = 5000');
-    this.#migrate();
+    this.#db = openDatabase(file);
     const prepare = sql => this.#db.prepare(sql);
     this.#sql = {
       has: prepare('SELECT 1 FROM jobs WHERE id = ?'),
@@ -65,19 +33,14 @@ export class SqliteJobRepository {
                                  ON CONFLICT(sha1) DO UPDATE SET status = excluded.status, asset_id = excluded.asset_id,
                                    updated_at = excluded.updated_at`),
       bridgeMedia: prepare("SELECT timestamp, mimetype FROM jobs WHERE status != 'failed'"),
+      importsByMonth: prepare(`SELECT strftime('%Y-%m', timestamp, 'unixepoch') AS month,
+                                 SUM(mimetype LIKE 'image/%') AS photos, SUM(mimetype LIKE 'video/%') AS videos
+                               FROM jobs WHERE status = 'done' AND timestamp >= ? GROUP BY month ORDER BY month`),
+      lastImport: prepare("SELECT MAX(timestamp) AS ts FROM jobs WHERE status = 'done'"),
+      backfillSettings: prepare("SELECT key, value FROM settings WHERE key LIKE 'backfill:%'"),
       setSetting: prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
                            ON CONFLICT(key) DO UPDATE SET value = excluded.value`),
     };
-  }
-
-  #migrate() {
-    const version = this.#db.pragma('user_version', { simple: true });
-    for (let v = version; v < MIGRATIONS.length; v++) {
-      this.#db.transaction(() => {
-        this.#db.exec(MIGRATIONS[v]);
-        this.#db.pragma(`user_version = ${v + 1}`);
-      })();
-    }
   }
 
   has(id) {
@@ -137,6 +100,25 @@ export class SqliteJobRepository {
   /** Send time (Unix seconds) and kind of every message the bridge itself imported or queued. */
   bridgeMedia() {
     return this.#sql.bridgeMedia.all().map(row => ({ timestamp: row.timestamp, kind: row.mimetype.split('/')[0] }));
+  }
+
+  /** Photos and videos imported per month (by send date) since `sinceSeconds`. */
+  importsByMonth(sinceSeconds) {
+    return this.#sql.importsByMonth.all(sinceSeconds).map(row => ({ month: row.month, photos: row.photos, videos: row.videos }));
+  }
+
+  /** Send time (Unix seconds) of the newest imported media, or null. */
+  lastImport() {
+    return this.#sql.lastImport.get().ts ?? null;
+  }
+
+  /** @returns {{complete: boolean, following: boolean}} whether a history scan finished or is in progress */
+  backfillState() {
+    const rows = this.#sql.backfillSettings.all();
+    return {
+      complete: rows.some(row => row.key.startsWith('backfill:v2:') && row.value === 'complete'),
+      following: rows.some(row => row.key.startsWith('backfill:sync:') && row.value !== ''),
+    };
   }
 
   isPaused() {

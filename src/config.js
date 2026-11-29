@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseEnv } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { FIXTURE_GROUP_ID } from './adapters/fixtures/fixtureSource.js';
+import { isValidTimeZone } from './domain/time.js';
+
+const DEFAULT_WEB_DIR = fileURLToPath(new URL('../web/dist', import.meta.url));
 
 export class ConfigError extends Error {
   name = 'ConfigError';
@@ -50,7 +54,12 @@ export function loadConfig(env = process.env) {
     return fallback;
   };
 
+  const ipList = name => (str(name) ?? '').split(',').map(ip => ip.trim()).filter(Boolean);
+
   const dryRun = bool('DRY_RUN', false);
+  // Birthdays are sent at local times; containers run in UTC.
+  const timeZone = str('TIMEZONE') ?? str('EXPORT_TIMEZONE') ?? 'Europe/Paris';
+  if (!isValidTimeZone(timeZone)) errors.push(`TIMEZONE ${timeZone} is not a valid time zone (use e.g. Europe/Paris)`);
   const source = oneOf('MESSAGE_SOURCE', ['whatsapp', 'fixtures'], 'whatsapp');
   const dataDir = path.resolve(str('DATA_DIR') ?? 'data');
   // Dry runs keep their own queue and state so they never mark real messages as imported.
@@ -70,6 +79,18 @@ export function loadConfig(env = process.env) {
     whatsappTimeoutMs: int('WHATSAPP_TIMEOUT_MS', 600_000, 10_000),
     whatsappReadyTimeoutMs: int('WHATSAPP_READY_TIMEOUT_MS', 300_000, 10_000),
     watchNewMessages: bool('WATCH_NEW_MESSAGES', true),
+    timeZone,
+    ui: {
+      // 0 = no web UI.
+      port: int('UI_PORT', 0),
+      host: str('UI_HOST') ?? '0.0.0.0',
+      // Only these addresses may use the UI (the reverse proxy that does the login). Empty = anyone.
+      trustedProxies: ipList('UI_TRUSTED_PROXIES'),
+      // These may also read /healthz and /api/homepage (dashboard widgets, uptime monitors).
+      monitorIps: ipList('UI_MONITOR_IPS'),
+      webDir: str('UI_WEB_DIR') ? path.resolve(str('UI_WEB_DIR')) : DEFAULT_WEB_DIR,
+      immichPublicUrl: str('IMMICH_PUBLIC_URL')?.replace(/\/+$/, ''),
+    },
     paths: {
       dataDir,
       stateDir,

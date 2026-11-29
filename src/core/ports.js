@@ -27,7 +27,7 @@
  * @property {string} deviceAssetId  The message id
  *
  * @typedef {object} MediaLibrary
- * @property {() => Promise<void>} verifyAccess  Read-only check; throws when misconfigured
+ * @property {(options?: {quiet?: boolean}) => Promise<{album: {id: string, assetCount: number|null}|null}|void>} verifyAccess  Read-only check; throws when misconfigured
  * @property {(req: UploadRequest) => Promise<{assetId: string, duplicate: boolean}>} upload
  * @property {(assetId: string) => Promise<void>} addToAlbum
  * @property {(items: Array<{id: string, checksum: string}>) => Promise<Map<string, string>>} [findExisting]  id -> existing asset id
@@ -61,5 +61,43 @@
  * @property {(name: string) => boolean} exists
  * @property {(name: string, data: Buffer) => Promise<void>} save
  * @property {(name: string) => Promise<void>} remove
+ *
+ * @typedef {object} MessageSender
+ * @property {(chatId: string, text: string) => Promise<{id: string|null}>} sendText  Throws when not sent
+ * @property {() => Promise<string|null>} selfChatId  Your own "Message yourself" chat; null when not connected
+ *
+ * @typedef {object} Birthday
+ * @property {number} id
+ * @property {string} name
+ * @property {number} month         1-12
+ * @property {number} day
+ * @property {number|null} year     Birth year, for the age
+ * @property {string|null} phone    International format, needed for private messages
+ * @property {'group'|'private'} target
+ * @property {string|null} sendTime HH:MM, null = the default time
+ * @property {string|null} message  Own template, null = one of the shared templates
+ * @property {string|null} notes
+ * @property {boolean} enabled
+ *
+ * @typedef {object} BirthdaySend
+ * @property {number} id
+ * @property {number|null} birthdayId
+ * @property {string} name
+ * @property {number} year
+ * @property {'scheduled'|'simulated'|'manual'|'test'} kind
+ * @property {string} chatId
+ * @property {string} text
+ * @property {'sending'|'sent'|'simulated'|'failed'} status
+ * @property {string|null} error
+ *
+ * @typedef {object} BirthdayRepository  See SqliteBirthdayRepository for the full API.
+ * @property {() => Birthday[]} list
+ * @property {(id: number) => Birthday|null} get
+ * @property {() => {enabled: boolean, defaultTime: string, templates: string[]}} settings
+ * @property {(birthdayId: number, year: number, kind?: string) => BirthdaySend|null} findSend
+ * @property {(send: object) => BirthdaySend|null} claimSend
+ * @property {(id: number, messageId?: string|null) => void} markSent
+ * @property {(id: number) => void} markSimulated
+ * @property {(id: number, error: string) => void} markFailed
  */
 export {};

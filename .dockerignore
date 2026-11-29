@@ -5,3 +5,5 @@ test
 *.md
 .git
 .wwebjs_cache
+web/node_modules
+web/dist
