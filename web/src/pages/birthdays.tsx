@@ -19,7 +19,7 @@ import { PageHeader } from '@/components/page'
 import { PersonAvatar } from '@/components/person-avatar'
 import { SendBadge } from '@/components/status'
 import type { Birthday } from '@/lib/api'
-import { MONTHS, countdown, dayMonth, time } from '@/lib/format'
+import { MONTHS, countdown, dayMonth, joinNames, time } from '@/lib/format'
 import { windowLabel } from '@/components/time-window'
 import { cn } from '@/lib/utils'
 import { useBirthdays, useDeleteBirthday, useOverview, useSendBirthday, useTestBirthday, useToggleBirthday } from '@/lib/queries'
@@ -154,6 +154,9 @@ function BirthdayTable({ birthdays }: { birthdays: Birthday[] }) {
                   </Tooltip>
                   <span className="text-muted-foreground">{b.target === 'private' ? ', en privé' : ', groupe'}</span>
                   {b.message && <Badge variant="outline" className="ml-2">Personnalisé</Badge>}
+                  {b.next.groupWith.length > 0 && (
+                    <Badge variant="outline" className="ml-2 border-marigold/60 text-marigold-ink">Avec {joinNames(b.next.groupWith.map(o => o.name))}</Badge>
+                  )}
                 </TableCell>
                 <TableCell className="hidden lg:table-cell">{thisYear ? <SendBadge send={thisYear} /> : <span className="text-muted-foreground">À venir</span>}</TableCell>
                 <TableCell>

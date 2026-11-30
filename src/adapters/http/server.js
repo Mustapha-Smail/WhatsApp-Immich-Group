@@ -3,7 +3,9 @@ import path from 'node:path';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { SendError } from '../../core/birthdayScheduler.js';
-import { DEFAULT_SETTINGS, PLACEHOLDERS, isValidTime, nextOccurrence, phoneToChatId, scheduleOptions, validateBirthday } from '../../domain/birthdays.js';
+import {
+  DEFAULT_SETTINGS, GROUP_PLACEHOLDERS, PLACEHOLDERS, isValidTime, joinNames, phoneToChatId, planOccurrences, scheduleOptions, validateBirthday,
+} from '../../domain/birthdays.js';
 
 const MONITOR_PATHS = new Set(['/healthz', '/api/homepage']);
 const MONTHS_FR = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
@@ -46,14 +48,18 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
     return reply.code(err.statusCode ?? 500).send({ error: err.message ?? 'Erreur interne' });
   });
 
-  const settingsOptions = () => scheduleOptions(birthdays.settings(), timeZone);
+  // Each person with their next occurrence; grouping is worked out over everyone, whatever `list` holds.
   const withNext = (list, at = now()) => {
-    const options = settingsOptions();
+    const settings = birthdays.settings();
+    const plans = planOccurrences(birthdays.list(), at, scheduleOptions(settings, timeZone), settings);
     const last = birthdays.lastScheduledSends();
     return list
-      .map(b => ({ ...b, next: nextOccurrence(b, at, options), lastSend: last.get(b.id) ?? null }))
-      .sort((a, b) => a.next.daysUntil - b.next.daysUntil || a.name.localeCompare(b.name, 'fr'));
+      .map(b => ({ ...b, next: plans.get(b.id), lastSend: last.get(b.id) ?? null }))
+      .sort((a, b) => a.next.daysUntil - b.next.daysUntil || a.next.sendAt - b.next.sendAt || a.name.localeCompare(b.name, 'fr'));
   };
+  const settingsResponse = settings => ({
+    ...settings, timeZone, placeholders: PLACEHOLDERS, groupPlaceholders: GROUP_PLACEHOLDERS, defaults: DEFAULT_SETTINGS,
+  });
   const requireWhatsApp = () => {
     if (status.whatsapp.state !== 'ready') throw new SendError("WhatsApp n'est pas encore connecté", 503);
   };
@@ -74,7 +80,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
     const stats = jobs.stats();
     return {
       whatsapp: WHATSAPP_LABELS[status.whatsapp.state] ?? status.whatsapp.state,
-      nextBirthday: next ? `${next.name} · ${countdown(next.next.daysUntil)}` : '—',
+      nextBirthday: next ? `${joinNames([next.name, ...next.next.groupWith.map(o => o.name)])} · ${countdown(next.next.daysUntil)}` : '—',
       imported: stats.done,
       pending: stats.pending + stats.uploaded,
       failed: stats.failed,
@@ -196,7 +202,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
 
   // --- Settings and history ---------------------------------------------------------------------------
   app.get('/api/settings', async () => ({
-    ...birthdays.settings(), timeZone, placeholders: PLACEHOLDERS, defaults: DEFAULT_SETTINGS,
+    ...settingsResponse(birthdays.settings()),
   }));
 
   app.put('/api/settings', async req => {
@@ -206,14 +212,18 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
       if (body[key] != null && !isValidTime(body[key])) throw new SendError("Heure d'envoi invalide (HH:MM)");
     }
     if ((body.sendTo ?? current.sendTo) < (body.sendFrom ?? current.sendFrom)) throw new SendError("La fin de la plage doit suivre son début");
-    if (body.templates != null && (!Array.isArray(body.templates) || !body.templates.some(t => String(t).trim()))) {
-      throw new SendError('Il faut au moins un modèle de message');
+    for (const key of ['templates', 'groupTemplates']) {
+      if (body[key] != null && (!Array.isArray(body[key]) || !body[key].some(t => String(t).trim()))) {
+        throw new SendError('Il faut au moins un modèle de message');
+      }
     }
-    const saved = birthdays.saveSettings({ ...current, ...pick(body, ['enabled', 'simulate', 'sendFrom', 'sendTo', 'templates']) });
+    const saved = birthdays.saveSettings({
+      ...current, ...pick(body, ['enabled', 'simulate', 'sendFrom', 'sendTo', 'templates', 'groupSameDay', 'groupTemplates']),
+    });
     logger.info('Birthday settings updated', { enabled: saved.enabled, simulate: saved.simulate, window: `${saved.sendFrom}-${saved.sendTo}` });
     // A changed time or switch may make a message due right away.
     void scheduler.tick();
-    return { ...saved, timeZone, placeholders: PLACEHOLDERS, defaults: DEFAULT_SETTINGS };
+    return settingsResponse(saved);
   });
 
   app.get('/api/sends', async req => birthdays.sends(Math.min(Number(req.query.limit) || 100, 500)));

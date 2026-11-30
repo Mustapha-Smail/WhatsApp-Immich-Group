@@ -105,7 +105,19 @@ describe('web UI server', () => {
     assert.equal(t.birthdays.settings().simulate, true);
   });
 
-  it('summarizes for the Homepage widget', async () => {
+  it('lists who shares a birthday, and names them together for Homepage', async () => {
+    const anna = t.birthdays.create({ name: 'Anna', month: 11, day: 30 });
+    t.birthdays.create({ name: 'Paul', month: 11, day: 30 });
+    const list = (await t.call('GET', '/api/birthdays')).json();
+    assert.deepEqual(list.find(b => b.id === anna.id).next.groupWith.map(o => o.name), ['Paul']);
+    assert.equal(list[0].next.sendAt, list[1].next.sendAt);
+    assert.equal((await t.call('GET', '/api/homepage', { ip: DASH })).json().nextBirthday, 'Anna et Paul · demain');
+    const off = await t.call('PUT', '/api/settings', { body: { groupSameDay: false } });
+    assert.equal(off.json().groupSameDay, false);
+    assert.deepEqual((await t.call('GET', '/api/birthdays')).json()[0].next.groupWith, []);
+  });
+
+    it('summarizes for the Homepage widget', async () => {
     t.birthdays.create({ name: 'Anna', month: 11, day: 30 });
     const body = (await t.call('GET', '/api/homepage', { ip: DASH })).json();
     assert.equal(body.nextBirthday, 'Anna · demain');

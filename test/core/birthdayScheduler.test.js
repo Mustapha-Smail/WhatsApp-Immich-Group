@@ -67,6 +67,52 @@ describe('BirthdayScheduler', () => {
     assert.ok(sentAt[0] >= at('2026-11-29T09:00:00') && sentAt[0] <= at('2026-11-29T11:00:30'));
   });
 
+  it('sends one grouped message to the group for people born the same day', async () => {
+    birthdays.saveSettings({ ...birthdays.settings(), groupTemplates: ['Joyeux anniversaire à {prenoms} !'] });
+    birthdays.create({ name: 'Anna Martin', month: 11, day: 29 });
+    birthdays.create({ name: 'Paul', month: 11, day: 29 });
+    birthdays.create({ name: 'Léa', month: 11, day: 29, message: 'Coucou {prenom}' });
+    clock = at('2026-11-29T09:00:30');
+    await scheduler.tick();
+    await scheduler.tick();
+    assert.deepEqual(sender.sent.map(s => s.text).sort(), ['Coucou Léa', 'Joyeux anniversaire à Anna et Paul !']);
+    const grouped = birthdays.sends().filter(s => s.groupId);
+    assert.deepEqual(grouped.map(s => [s.name, s.status]).sort(), [['Anna Martin', 'sent'], ['Paul', 'sent']]);
+  });
+
+  it('leaves out someone already wished, and sends each separately when grouping is off', async () => {
+    const anna = birthdays.create({ name: 'Anna', month: 11, day: 29 });
+    birthdays.create({ name: 'Paul', month: 11, day: 29 });
+    birthdays.create({ name: 'Léa', month: 11, day: 29 });
+    birthdays.claimSend({ birthdayId: anna.id, name: 'Anna', year: 2026, kind: 'scheduled', chatId: GROUP, text: 'déjà' });
+    birthdays.saveSettings({ ...birthdays.settings(), groupTemplates: ['Bravo {prenoms}'] });
+    clock = at('2026-11-29T09:00:30');
+    await scheduler.tick();
+    assert.deepEqual(sender.sent.map(s => s.text), ['Bravo Léa et Paul'], 'names in alphabetical order');
+
+    const other = new SqliteBirthdayRepository(':memory:', { now: () => clock });
+    other.saveSettings({ sendFrom: '09:00', sendTo: '09:00', groupSameDay: false, templates: ['Salut {prenom}'] });
+    other.create({ name: 'Anna', month: 11, day: 29 });
+    other.create({ name: 'Paul', month: 11, day: 29 });
+    const separate = fakeSender();
+    await new BirthdayScheduler({ birthdays: other, sender: separate, groupId: GROUP, timeZone: 'Europe/Paris', logger: silentLogger(), now: () => clock }).tick();
+    assert.deepEqual(separate.sent.map(s => s.text).sort(), ['Salut Anna', 'Salut Paul']);
+  });
+
+  it('retries a failed grouped message once for everyone', async () => {
+    birthdays.create({ name: 'Anna', month: 11, day: 29 });
+    birthdays.create({ name: 'Paul', month: 11, day: 29 });
+    clock = at('2026-11-29T09:00:30');
+    sender.fail = new Error('boom');
+    await scheduler.tick();
+    sender.fail = null;
+    const [failed] = birthdays.sends();
+    assert.equal(failed.status, 'failed');
+    await scheduler.retry(failed.id);
+    assert.equal(sender.sent.length, 1);
+    assert.deepEqual(birthdays.sends().map(s => s.status), ['sent', 'sent']);
+  });
+
   it('catches up later the same day, but not the next day', async () => {
     birthdays.create({ name: 'Anna', month: 11, day: 28 });
     birthdays.create({ name: 'Paul', month: 11, day: 29 });

@@ -7,6 +7,8 @@ export interface Occurrence {
   date: string
   sendAt: number
   window: { from: string; to: string }
+  /** Others celebrated the same day who share this person's grouped message. */
+  groupWith: Array<{ id: number; name: string }>
   age: number | null
   daysUntil: number
 }
@@ -22,6 +24,7 @@ export interface Send {
   status: 'sending' | 'sent' | 'simulated' | 'uncertain' | 'failed'
   error: string | null
   messageId: string | null
+  groupId: string | null
   createdAt: number
   updatedAt: number
 }
@@ -55,8 +58,11 @@ export interface Settings {
   sendTo: string
   templates: string[]
   timeZone: string
+  groupSameDay: boolean
+  groupTemplates: string[]
   placeholders: Record<string, string>
-  defaults: { templates: string[]; sendFrom: string; sendTo: string }
+  groupPlaceholders: Record<string, string>
+  defaults: { templates: string[]; groupTemplates: string[]; sendFrom: string; sendTo: string }
 }
 
 export type WhatsAppState = 'starting' | 'qr' | 'authenticated' | 'loading' | 'ready' | 'disconnected'

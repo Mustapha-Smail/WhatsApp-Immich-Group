@@ -61,6 +61,9 @@ export const MIGRATIONS = [
    CREATE INDEX IF NOT EXISTS birthday_sends_recent ON birthday_sends (created_at);`,
   // v5: a person's own send window ends here; null = an exact time (send_time).
   'ALTER TABLE birthdays ADD COLUMN send_time_end TEXT;',
+  // v6: rows of one grouped message (several people born the same day) share a group id.
+  `ALTER TABLE birthday_sends ADD COLUMN group_id TEXT;
+   CREATE INDEX IF NOT EXISTS birthday_sends_group ON birthday_sends (group_id);`,
 ];
 
 /** Opens the state database and brings its schema up to date. */

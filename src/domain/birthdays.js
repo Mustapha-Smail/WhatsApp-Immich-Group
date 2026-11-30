@@ -7,6 +7,12 @@ export const PLACEHOLDERS = {
   '{age}': "L'âge atteint (si l'année de naissance est connue)",
 };
 
+/** Placeholders of the message sent when several people share a birthday. */
+export const GROUP_PLACEHOLDERS = {
+  '{prenoms}': 'Les prénoms : « Anna et Paul », « Anna, Paul et Léa »',
+  '{noms}': 'Les noms complets, de la même façon',
+};
+
 export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   // Records what would be sent without sending; the real message still goes out once this is off.
@@ -17,6 +23,12 @@ export const DEFAULT_SETTINGS = Object.freeze({
   templates: Object.freeze([
     'Joyeux anniversaire {prenom} ! 🎂🎉',
     'Bon anniversaire {prenom} ! 🥳 Toute la famille te souhaite une merveilleuse journée ❤️',
+  ]),
+  // People celebrated the same day get a single message in the group.
+  groupSameDay: true,
+  groupTemplates: Object.freeze([
+    'Joyeux anniversaire à {prenoms} ! 🎂🎉',
+    'Quelle journée ! Bon anniversaire {prenoms} 🥳 Toute la famille vous embrasse ❤️',
   ]),
 });
 
@@ -168,6 +180,53 @@ export function renderMessage(template, { name, age }) {
     .trim();
 }
 
+/** "Anna", "Anna et Paul", "Anna, Paul et Léa". */
+export function joinNames(names) {
+  if (names.length <= 1) return names.join('');
+  return `${names.slice(0, -1).join(', ')} et ${names.at(-1)}`;
+}
+
+/** Fills a grouped message's placeholders. */
+export function renderGroupMessage(template, people) {
+  return template
+    .replaceAll('{prenoms}', joinNames(people.map(p => firstName(p.name))))
+    .replaceAll('{noms}', joinNames(people.map(p => p.name.trim())))
+    .trim();
+}
+
+/**
+ * Whether a person can share a grouped message: wished in the group with the shared templates and window.
+ * Someone with their own message, own time or a private message was set up on purpose and keeps their own wish.
+ */
+export function isGroupable(birthday) {
+  return birthday.enabled !== false && birthday.target !== 'private' && !birthday.message?.trim() && !birthday.sendTime;
+}
+
+/**
+ * Next occurrence of every person. People celebrated on the same day who can be grouped share one moment,
+ * and `groupWith` lists the others ({id, name}).
+ * @returns {Map<number, ReturnType<typeof nextOccurrence> & {groupWith: Array<{id: number, name: string}>}>}
+ */
+export function planOccurrences(birthdays, now, options, { groupSameDay = true } = {}) {
+  const plans = new Map(birthdays.map(b => [b.id, { ...nextOccurrence(b, now, options), groupWith: [] }]));
+  if (!groupSameDay) return plans;
+  const byDate = new Map();
+  for (const b of birthdays.filter(isGroupable)) {
+    const { date } = plans.get(b.id);
+    byDate.set(date, [...(byDate.get(date) ?? []), b]);
+  }
+  for (const [date, members] of byDate) {
+    if (members.length < 2) continue;
+    const { year } = plans.get(members[0].id);
+    // The group's own moment in the window, so it doesn't depend on who happens to be first.
+    const sendAt = sendInstant({ ...members[0], id: `group:${date}`, sendTime: null }, year, options);
+    for (const b of members) {
+      Object.assign(plans.get(b.id), { sendAt, groupWith: members.filter(o => o.id !== b.id).map(o => ({ id: o.id, name: o.name })) });
+    }
+  }
+  return plans;
+}
+
 /** Template to use: the person's own message, otherwise one of the shared templates, picked by `random`. */
 export function pickTemplate(birthday, templates, random = Math.random) {
   if (birthday.message?.trim()) return birthday.message;
@@ -178,7 +237,9 @@ export function pickTemplate(birthday, templates, random = Math.random) {
 
 /** Merges stored settings over the defaults, dropping anything invalid. */
 export function normalizeSettings(stored = {}) {
-  const templates = Array.isArray(stored.templates) ? stored.templates.filter(t => typeof t === 'string' && t.trim()) : null;
+  const usable = list => (Array.isArray(list) ? list.filter(t => typeof t === 'string' && t.trim()) : null);
+  const templates = usable(stored.templates);
+  const groupTemplates = usable(stored.groupTemplates);
   // Before send windows there was a single `defaultTime`: it becomes the start of a two-hour window.
   const legacy = isValidTime(stored.defaultTime) ? stored.defaultTime : null;
   const sendFrom = isValidTime(stored.sendFrom) ? stored.sendFrom : legacy ?? DEFAULT_SETTINGS.sendFrom;
@@ -190,6 +251,8 @@ export function normalizeSettings(stored = {}) {
     sendFrom,
     sendTo,
     templates: templates?.length ? templates : [...DEFAULT_SETTINGS.templates],
+    groupSameDay: typeof stored.groupSameDay === 'boolean' ? stored.groupSameDay : DEFAULT_SETTINGS.groupSameDay,
+    groupTemplates: groupTemplates?.length ? groupTemplates : [...DEFAULT_SETTINGS.groupTemplates],
   };
 }
 

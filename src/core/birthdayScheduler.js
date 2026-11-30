@@ -1,5 +1,7 @@
 import { errorMessage } from '../domain/errors.js';
-import { ageIn, dueYear, localParts, nextOccurrence, phoneToChatId, pickTemplate, renderMessage, scheduleOptions } from '../domain/birthdays.js';
+import {
+  ageIn, localParts, nextOccurrence, phoneToChatId, pickTemplate, planOccurrences, renderGroupMessage, renderMessage, scheduleOptions,
+} from '../domain/birthdays.js';
 
 export class SendError extends Error {
   name = 'SendError';
@@ -18,6 +20,7 @@ export class SendError extends Error {
  * the row stays `sending` and is never retried automatically, since a missing wish is better than a
  * duplicate one in the family group. A missed send time is caught up later the same day, never after.
  * In simulation mode, due messages are only recorded; turning simulation off the same day still sends them.
+ * People celebrated the same day share one grouped message: a row each, linked by a group id, sent once.
  */
 export class BirthdayScheduler {
   #timer = null;
@@ -56,20 +59,42 @@ export class BirthdayScheduler {
   async #sendDue() {
     const settings = this.birthdays.settings();
     if (!settings.enabled) return [];
-    const options = scheduleOptions(settings, this.timeZone);
+    const now = this.now();
+    const kind = settings.simulate ? 'simulated' : 'scheduled';
+    const people = this.birthdays.list().filter(b => b.enabled);
+    const plans = planOccurrences(people, now, scheduleOptions(settings, this.timeZone), settings);
+
+    // Who is due now, as units: one person, or everyone sharing a grouped message.
+    const units = new Map();
+    for (const b of people) {
+      const plan = plans.get(b.id);
+      if (plan.daysUntil !== 0 || now < plan.sendAt) continue;
+      const key = plan.groupWith.length ? `group:${plan.date}` : `one:${b.id}`;
+      units.set(key, { year: plan.year, members: [...(units.get(key)?.members ?? []), b] });
+    }
+
     const sent = [];
-    for (const birthday of this.birthdays.list()) {
-      if (!birthday.enabled) continue;
-      const year = dueYear(birthday, this.now(), options);
-      if (year == null || this.birthdays.findSend(birthday.id, year, 'scheduled')) continue;
-      const kind = settings.simulate ? 'simulated' : 'scheduled';
-      if (kind === 'simulated' && this.birthdays.findSend(birthday.id, year, kind)) continue;
-      const text = renderMessage(pickTemplate(birthday, settings.templates, this.random), { name: birthday.name, age: ageIn(birthday, year) });
-      const send = this.birthdays.claimSend({ birthdayId: birthday.id, name: birthday.name, year, kind, chatId: this.chatFor(birthday), text });
-      if (!send) continue; // claimed concurrently
-      sent.push(await this.#deliver(send));
+    for (const { year, members } of units.values()) {
+      // Anyone already wished this year (or already simulated, in simulation mode) is left out.
+      const pending = members.filter(b => !this.birthdays.findSend(b.id, year, 'scheduled')
+        && !(kind === 'simulated' && this.birthdays.findSend(b.id, year, kind)));
+      if (pending.length > 1) {
+        const text = renderGroupMessage(this.#pick(settings.groupTemplates),
+          pending.map(b => ({ name: b.name, age: ageIn(b, year) })));
+        const sends = this.birthdays.claimGroupSend(pending, { year, kind, chatId: this.groupId, text });
+        if (sends.length) sent.push(...await this.#deliver(sends));
+      } else if (pending.length === 1) {
+        const [b] = pending;
+        const text = renderMessage(pickTemplate(b, settings.templates, this.random), { name: b.name, age: ageIn(b, year) });
+        const send = this.birthdays.claimSend({ birthdayId: b.id, name: b.name, year, kind, chatId: this.chatFor(b), text });
+        if (send) sent.push(...await this.#deliver([send]));
+      }
     }
     return sent;
+  }
+
+  #pick(templates) {
+    return templates[Math.floor(this.random() * templates.length) % templates.length];
   }
 
   /**
@@ -84,7 +109,7 @@ export class BirthdayScheduler {
     const text = renderMessage(pickTemplate(birthday, settings.templates, this.random), { name: birthday.name, age: ageIn(birthday, year) });
     const chatId = kind === 'test' ? await this.#selfChat() : this.chatFor(birthday);
     const send = this.birthdays.claimSend({ birthdayId, name: birthday.name, year, kind, chatId, text });
-    return this.#deliver(send);
+    return (await this.#deliver([send]))[0];
   }
 
   /** Sends a text you wrote to your own chat, to check how it looks in WhatsApp. */
@@ -93,17 +118,19 @@ export class BirthdayScheduler {
     const chatId = await this.#selfChat();
     const year = localParts(this.now(), this.timeZone).year;
     const send = this.birthdays.claimSend({ birthdayId: null, name: 'Aperçu', year, kind: 'test', chatId, text: text.trim() });
-    return this.#deliver(send);
+    return (await this.#deliver([send]))[0];
   }
 
-  /** Tries a failed send again, with the same text and destination. */
+  /** Tries a failed send again, with the same text and destination; a grouped message is sent once for all. */
   async retry(sendId) {
     const failed = this.birthdays.getSend(sendId);
     if (!failed) throw new SendError('Envoi introuvable', 404);
     if (failed.status !== 'failed') throw new SendError("Seuls les envois en échec peuvent être relancés", 409);
-    const send = this.birthdays.reopenSend(sendId, { chatId: failed.chatId, text: failed.text });
-    if (!send) throw new SendError('Cet envoi est déjà en cours', 409);
-    return this.#deliver(send);
+    const rows = failed.groupId ? this.birthdays.groupSends(failed.groupId).filter(r => r.status === 'failed') : [failed];
+    const sends = rows.map(r => this.birthdays.reopenSend(r.id, { chatId: r.chatId, text: r.text })).filter(Boolean);
+    if (!sends.length) throw new SendError('Cet envoi est déjà en cours', 409);
+    const results = await this.#deliver(sends);
+    return results.find(s => s.id === sendId) ?? results[0];
   }
 
   chatFor(birthday) {
@@ -116,26 +143,30 @@ export class BirthdayScheduler {
     return chatId;
   }
 
-  async #deliver(send) {
-    const log = { send: send.id, kind: send.kind, name: send.name, chat: send.chatId };
-    if (send.kind === 'simulated') {
-      this.birthdays.markSimulated(send.id);
-      this.logger.info('Simulation: would send birthday message', { ...log, text: send.text });
-      return this.birthdays.getSend(send.id);
+  /** Sends one message (shared by every row of a grouped send) and records the outcome on each row. */
+  async #deliver(sends) {
+    if (!sends.length) return [];
+    const [first] = sends;
+    const ids = sends.map(s => s.id);
+    const log = { send: ids.join(','), kind: first.kind, name: sends.map(s => s.name).join(', '), chat: first.chatId };
+    const reload = () => ids.map(id => this.birthdays.getSend(id));
+    if (first.kind === 'simulated') {
+      for (const id of ids) this.birthdays.markSimulated(id);
+      this.logger.info('Simulation: would send birthday message', { ...log, text: first.text });
+      return reload();
     }
     try {
-      const { id } = await this.sender.sendText(send.chatId, send.text);
-      this.birthdays.markSent(send.id, id ?? null);
-      this.logger.info(send.kind === 'test' ? 'Sent test birthday message' : 'Sent birthday message', log);
+      const { id: messageId } = await this.sender.sendText(first.chatId, first.text);
+      for (const id of ids) this.birthdays.markSent(id, messageId ?? null);
+      this.logger.info(first.kind === 'test' ? 'Sent test birthday message' : 'Sent birthday message', log);
     } catch (err) {
-      if (err?.uncertain) {
-        this.birthdays.markUncertain(send.id, errorMessage(err));
-        this.logger.warn('Birthday message may have been sent; not retrying', { ...log, err });
-      } else {
-        this.birthdays.markFailed(send.id, errorMessage(err));
-        this.logger.error('Birthday message failed', { ...log, err });
+      for (const id of ids) {
+        if (err?.uncertain) this.birthdays.markUncertain(id, errorMessage(err));
+        else this.birthdays.markFailed(id, errorMessage(err));
       }
+      if (err?.uncertain) this.logger.warn('Birthday message may have been sent; not retrying', { ...log, err });
+      else this.logger.error('Birthday message failed', { ...log, err });
     }
-    return this.birthdays.getSend(send.id);
+    return reload();
   }
 }

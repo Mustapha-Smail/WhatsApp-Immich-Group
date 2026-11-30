@@ -7,10 +7,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { PageHeader } from '@/components/page'
-import { PersonAvatar } from '@/components/person-avatar'
-import { KIND_LABELS, SendBadge, isUncertain } from '@/components/status'
+import { PeopleAvatars } from '@/components/person-avatar'
+import { KIND_LABELS, SendBadge, collapseSends, isUncertain } from '@/components/status'
 import type { Send } from '@/lib/api'
-import { chatLabel, dateTime } from '@/lib/format'
+import { chatLabel, dateTime, joinNames } from '@/lib/format'
 import { useRetrySend, useSends } from '@/lib/queries'
 
 type Filter = 'all' | 'auto' | 'problems' | 'tests'
@@ -26,8 +26,9 @@ export function HistoryPage() {
   const { data: sends, isLoading } = useSends()
   const retry = useRetrySend()
   const [filter, setFilter] = useState<Filter>('all')
-  const visible = useMemo(() => (sends ?? []).filter(matches[filter]), [sends, filter])
-  const problems = (sends ?? []).filter(matches.problems).length
+  // A grouped message is one entry, whoever it wished.
+  const visible = useMemo(() => collapseSends(sends ?? []).filter(entry => matches[filter](entry.send)), [sends, filter])
+  const problems = collapseSends(sends ?? []).filter(entry => matches.problems(entry.send)).length
 
   return (
     <div className="space-y-6">
@@ -52,12 +53,12 @@ export function HistoryPage() {
       ) : (
         <Card className="gap-0 py-0">
           <ol className="divide-y">
-            {visible.map(send => (
+            {visible.map(({ send, names }) => (
               <li key={send.id} className="flex gap-4 p-4">
-                <PersonAvatar name={send.name} />
+                <PeopleAvatars names={names} />
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span className="font-medium">{send.name}</span>
+                    <span className="font-medium">{joinNames(names)}</span>
                     <SendBadge send={send} />
                     <span className="text-sm text-muted-foreground">
                       {KIND_LABELS[send.kind]}, vers {send.kind === 'test' ? 'moi' : chatLabel(send.chatId).toLowerCase()}

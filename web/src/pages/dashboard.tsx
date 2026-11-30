@@ -11,17 +11,19 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { CalendarLeaf } from '@/components/calendar-leaf'
 import { useEditor } from '@/components/editor-context'
-import { PersonAvatar } from '@/components/person-avatar'
-import { Dot, KIND_LABELS, SendBadge, WHATSAPP_LABELS, whatsappTone } from '@/components/status'
+import { PeopleAvatars, PersonAvatar } from '@/components/person-avatar'
+import { Dot, KIND_LABELS, SendBadge, WHATSAPP_LABELS, collapseSends, whatsappTone } from '@/components/status'
 import { WhatsAppBubble } from '@/components/whatsapp-bubble'
 import type { Birthday, Overview } from '@/lib/api'
-import { countdown, dayMonth, longDate, number, renderMessage, time, timeAgo } from '@/lib/format'
-import { useBridgeAction, useImports, useOverview, useSettings, useTestBirthday } from '@/lib/queries'
+import { countdown, dayMonth, joinNames, longDate, number, renderGroupMessage, renderMessage, time, timeAgo } from '@/lib/format'
+import { useBridgeAction, useImports, useOverview, useSendPreview, useSettings, useTestBirthday } from '@/lib/queries'
 
 export function DashboardPage() {
   const { data, isLoading } = useOverview()
   if (isLoading || !data) return <DashboardSkeleton />
-  const [next, ...later] = data.birthdays.upcoming
+  const [next, ...rest] = data.birthdays.upcoming
+  // People wished together with the next birthday are shown in it, not again below.
+  const later = rest.filter(b => !next?.next.groupWith.some(o => o.id === b.id))
   const thisMonth = data.birthdays.upcoming.filter(b => b.next.daysUntil <= 31).length
 
   return (
@@ -109,11 +111,16 @@ function Notices({ data }: { data: Overview }) {
 function NextBirthday({ birthday, data }: { birthday: Birthday; data: Overview }) {
   const openEditor = useEditor()
   const test = useTestBirthday()
+  const testGroup = useSendPreview()
   const { data: settings } = useSettings()
   const { next } = birthday
   const isToday = next.daysUntil === 0
   const sendTime = time(next.sendAt, data.timeZone)
-  const template = birthday.message ?? settings?.templates[0] ?? ''
+  const grouped = next.groupWith.length > 0
+  const names = [birthday.name, ...next.groupWith.map(o => o.name)].sort((a, b) => a.localeCompare(b, 'fr'))
+  const text = grouped
+    ? renderGroupMessage(settings?.groupTemplates[0] ?? '', names)
+    : renderMessage(birthday.message ?? settings?.templates[0] ?? '', { name: birthday.name, age: next.age })
   const sent = birthday.lastSend && birthday.lastSend.year === next.year ? birthday.lastSend : null
 
   return (
@@ -125,20 +132,25 @@ function NextBirthday({ birthday, data }: { birthday: Birthday; data: Overview }
             <p className={isToday ? 'font-medium text-rose' : 'text-muted-foreground'}>
               {isToday ? 'C’est aujourd’hui' : `${countdown(next.daysUntil)}, le prochain anniversaire`}
             </p>
-            <h2 className="mt-1 text-4xl font-bold leading-tight">{birthday.name}</h2>
+            <h2 className="mt-1 text-4xl font-bold leading-tight">{grouped ? joinNames(names) : birthday.name}</h2>
             <p className="mt-1 text-lg text-muted-foreground">
-              {next.age != null ? `fête ses ${next.age} ans` : 'fête son anniversaire'}
-              , message {next.window.from === next.window.to ? 'à' : 'vers'} {sendTime}{birthday.target === 'private' ? ' en privé' : ' dans le groupe'}
+              {grouped
+                ? `fêtent leur anniversaire le même jour, un seul message vers ${sendTime} dans le groupe`
+                : <>
+                  {next.age != null ? `fête ses ${next.age} ans` : 'fête son anniversaire'}
+                  , message {next.window.from === next.window.to ? 'à' : 'vers'} {sendTime}{birthday.target === 'private' ? ' en privé' : ' dans le groupe'}
+                </>}
             </p>
           </div>
           {sent ? (
             <div className="flex items-center gap-2 text-sm"><SendBadge send={sent} /> {timeAgo(sent.updatedAt, data.now)}</div>
           ) : (
-            <WhatsAppBubble className="max-w-lg" text={renderMessage(template, { name: birthday.name, age: next.age })} time={sendTime} />
+            <WhatsAppBubble className="max-w-lg" text={text} time={sendTime} />
           )}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" onClick={() => openEditor(birthday)}>Modifier</Button>
-            <Button variant="ghost" disabled={test.isPending || data.whatsapp.state !== 'ready'} onClick={() => test.mutate({ id: birthday.id })}>
+            <Button variant="ghost" disabled={test.isPending || testGroup.isPending || data.whatsapp.state !== 'ready'}
+              onClick={() => (grouped ? testGroup.mutate(text) : test.mutate({ id: birthday.id }))}>
               <SendIcon /> M’envoyer un test
             </Button>
           </div>
@@ -235,7 +247,10 @@ function Later({ birthdays }: { birthdays: Birthday[] }) {
                   <PersonAvatar name={b.name} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">{b.name}</span>
-                    <span className="text-sm text-muted-foreground">{dayMonth(b.next.day, b.next.month)}{b.next.age != null && `, ${b.next.age} ans`}</span>
+                    <span className="text-sm text-muted-foreground">
+                      {dayMonth(b.next.day, b.next.month)}{b.next.age != null && `, ${b.next.age} ans`}
+                      {b.next.groupWith.length > 0 && `, avec ${joinNames(b.next.groupWith.map(o => o.name))}`}
+                    </span>
                   </span>
                   <span className="text-sm tabular text-muted-foreground">{countdown(b.next.daysUntil)}</span>
                 </button>
@@ -291,11 +306,11 @@ function RecentSends({ data }: { data: Overview }) {
       </CardHeader>
       <CardContent>
         <ul className="divide-y">
-          {data.recentSends.map(send => (
+          {collapseSends(data.recentSends).map(({ send, names }) => (
             <li key={send.id} className="flex items-center gap-3 py-2.5">
-              <PersonAvatar name={send.name} className="size-7 text-xs" />
+              <PeopleAvatars names={names} className="size-7 text-xs" />
               <div className="min-w-0 flex-1">
-                <p className="truncate"><span className="font-medium">{send.name}</span> <span className="text-muted-foreground">: {send.text}</span></p>
+                <p className="truncate"><span className="font-medium">{joinNames(names)}</span> <span className="text-muted-foreground">: {send.text}</span></p>
                 <p className="text-xs text-muted-foreground">{KIND_LABELS[send.kind]}, {timeAgo(send.createdAt, data.now)}</p>
               </div>
               <SendBadge send={send} />

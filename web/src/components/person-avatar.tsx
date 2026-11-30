@@ -13,3 +13,13 @@ export function PersonAvatar({ name, className, muted }: { name: string; classNa
     </span>
   )
 }
+
+/** Overlapping avatars for a message that wished several people at once. */
+export function PeopleAvatars({ names, className }: { names: string[]; className?: string }) {
+  if (names.length === 1) return <PersonAvatar name={names[0]} className={className} />
+  return (
+    <span className="flex shrink-0 -space-x-2.5">
+      {names.slice(0, 3).map(name => <PersonAvatar key={name} name={name} className={cn('ring-2 ring-card', className)} />)}
+    </span>
+  )
+}

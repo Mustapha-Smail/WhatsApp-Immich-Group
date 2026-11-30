@@ -43,3 +43,24 @@ export function SendBadge({ send }: { send: Send }) {
 export const KIND_LABELS: Record<Send['kind'], string> = {
   scheduled: 'Automatique', simulated: 'Simulation', manual: 'Envoi manuel', test: 'Test',
 }
+
+export interface SendEntry { send: Send; names: string[]; rows: Send[] }
+
+/** The rows of one grouped message, as a single entry listing everyone it wished. */
+export function collapseSends(sends: Send[]): SendEntry[] {
+  const entries: SendEntry[] = []
+  const byGroup = new Map<string, SendEntry>()
+  for (const send of sends) {
+    const existing = send.groupId ? byGroup.get(send.groupId) : undefined
+    if (existing) {
+      existing.rows.push(send)
+      existing.names.push(send.name)
+      continue
+    }
+    const entry = { send, names: [send.name], rows: [send] }
+    if (send.groupId) byGroup.set(send.groupId, entry)
+    entries.push(entry)
+  }
+  for (const entry of entries) entry.names.sort((a, b) => a.localeCompare(b, 'fr'))
+  return entries
+}

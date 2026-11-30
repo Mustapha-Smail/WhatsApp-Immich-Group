@@ -79,3 +79,13 @@ export function isLeapYear(year: number) {
 export function daysInMonth(month: number) {
   return new Date(2024, month, 0).getDate()
 }
+
+/** "Anna", "Anna et Paul", "Anna, Paul et Léa". */
+export function joinNames(names: string[]) {
+  if (names.length <= 1) return names.join('')
+  return `${names.slice(0, -1).join(', ')} et ${names.at(-1)}`
+}
+
+export function renderGroupMessage(template: string, names: string[]) {
+  return template.replaceAll('{prenoms}', joinNames(names.map(firstName))).replaceAll('{noms}', joinNames(names.map(n => n.trim()))).trim()
+}

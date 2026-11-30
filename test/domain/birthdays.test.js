@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  joinNames, planOccurrences, renderGroupMessage,
   celebrationDay, dueYear, nextOccurrence, normalizeSettings, phoneToChatId, pickTemplate, renderMessage, sendInstant, validateBirthday,
   windowPosition,
 } from '../../src/domain/birthdays.js';
@@ -70,6 +71,39 @@ describe('birthdays domain', () => {
     assert.deepEqual(nextOccurrence({ id: 1, month: 12, day: 1 }, paris('2026-11-29T08:00:00'), shared).window, { from: '09:00', to: '11:00' });
   });
 
+  it('joins names the French way and renders grouped messages', () => {
+    assert.equal(joinNames(['Anna']), 'Anna');
+    assert.equal(joinNames(['Anna', 'Paul']), 'Anna et Paul');
+    assert.equal(joinNames(['Anna', 'Paul', 'Léa']), 'Anna, Paul et Léa');
+    assert.equal(renderGroupMessage('Bravo {prenoms} ({noms})', [{ name: 'Anna Martin' }, { name: 'Paul Durand' }]),
+      'Bravo Anna et Paul (Anna Martin et Paul Durand)');
+  });
+
+  it('plans people born the same day as one group, at one moment, leaving out custom setups', () => {
+    const window = { timeZone: 'Europe/Paris', sendFrom: '09:00', sendTo: '11:00' };
+    const people = [
+      { id: 1, name: 'Anna', month: 12, day: 3 },
+      { id: 2, name: 'Paul', month: 12, day: 3 },
+      { id: 3, name: 'Léa', month: 12, day: 3, message: 'Coucou {prenom}' },
+      { id: 4, name: 'Sam', month: 12, day: 3, sendTime: '00:00' },
+      { id: 5, name: 'Zoé', month: 12, day: 3, target: 'private', phone: '+33612345678' },
+      { id: 6, name: 'Max', month: 12, day: 4 },
+      { id: 7, name: 'Off', month: 12, day: 3, enabled: false },
+    ];
+    const plans = planOccurrences(people, paris('2026-11-29T08:00:00'), window);
+    assert.deepEqual(plans.get(1).groupWith, [{ id: 2, name: 'Paul' }]);
+    assert.deepEqual(plans.get(2).groupWith, [{ id: 1, name: 'Anna' }]);
+    assert.equal(plans.get(1).sendAt, plans.get(2).sendAt);
+    for (const id of [3, 4, 5, 6, 7]) assert.deepEqual(plans.get(id).groupWith, [], `person ${id}`);
+    assert.deepEqual(planOccurrences(people, paris('2026-11-29T08:00:00'), window, { groupSameDay: false }).get(1).groupWith, []);
+  });
+
+  it('groups a Feb 29 birthday with Feb 28 in other years', () => {
+    const plans = planOccurrences([{ id: 1, name: 'A', month: 2, day: 29 }, { id: 2, name: 'B', month: 2, day: 28 }],
+      paris('2027-01-01T08:00:00'), PARIS);
+    assert.equal(plans.get(1).groupWith.length, 1);
+  });
+
   it('renders placeholders and drops the age when unknown', () => {
     assert.equal(renderMessage('Joyeux anniversaire {prenom} ! {age} ans 🎉', { name: 'Anna Martin', age: 36 }),
       'Joyeux anniversaire Anna ! 36 ans 🎉');
@@ -100,7 +134,10 @@ describe('birthdays domain', () => {
 
   it('normalizes stored settings', () => {
     const s = normalizeSettings({ enabled: false, sendFrom: '25:00', templates: ['', 'Hi'] });
-    assert.deepEqual(s, { enabled: false, simulate: false, sendFrom: '09:00', sendTo: '11:00', templates: ['Hi'] });
+    assert.deepEqual({ ...s, groupTemplates: undefined }, {
+      enabled: false, simulate: false, sendFrom: '09:00', sendTo: '11:00', templates: ['Hi'], groupSameDay: true, groupTemplates: undefined,
+    });
+    assert.equal(s.groupTemplates.length, 2);
     // The single time of earlier versions becomes the start of a two-hour window.
     assert.deepEqual([normalizeSettings({ defaultTime: '08:30' }).sendFrom, normalizeSettings({ defaultTime: '08:30' }).sendTo], ['08:30', '10:30']);
     assert.equal(normalizeSettings({ defaultTime: '23:00' }).sendTo, '23:59');
