@@ -124,8 +124,30 @@ describe('web UI server', () => {
     assert.equal(body.whatsapp, 'Démarrage');
   });
 
-  it('serves an import chart with every month present', async () => {
+  it('includes successful ZIP imports in dashboard totals and chart without double-counting bridge matches', async () => {
+    const bridgeTime = Math.floor(Date.parse('2026-10-10T12:00:00Z') / 1000);
+    t.jobs.enqueue({ id: 'bridge-photo', filename: 'bridge.jpg', mimetype: 'image/jpeg', takenAt: bridgeTime });
+    t.jobs.markDone('bridge-photo');
+    t.jobs.recordExportItem({
+      sha1: 'zip-photo', name: '00000001-PHOTO-2026-10-11-12-00-00.jpg',
+      takenAt: Math.floor(Date.parse('2026-10-11T12:00:00Z') / 1000), status: 'imported',
+    });
+    t.jobs.recordExportItem({
+      sha1: 'zip-video', name: '00000002-VIDEO-2026-11-20-12-00-00.mp4',
+      takenAt: Math.floor(Date.parse('2026-11-20T12:00:00Z') / 1000), status: 'in-immich',
+    });
+    t.jobs.recordExportItem({
+      sha1: 'bridge-match', name: '00000003-PHOTO-2026-10-10-12-00-00.jpg',
+      takenAt: bridgeTime, status: 'imported-by-bridge',
+    });
+
+    const overview = (await t.call('GET', '/api/overview')).json();
+    assert.equal(overview.uploads.stats.done, 3);
+    assert.equal(overview.uploads.lastImport, Math.floor(Date.parse('2026-11-20T12:00:00Z') / 1000));
+    assert.equal((await t.call('GET', '/api/homepage', { ip: DASH })).json().imported, 3);
+
     const series = (await t.call('GET', '/api/stats/imports?months=3')).json();
     assert.deepEqual(series.map(s => s.month), ['2026-09', '2026-10', '2026-11']);
+    assert.deepEqual(series.map(({ photos, videos }) => [photos, videos]), [[0, 0], [2, 0], [0, 1]]);
   });
 });

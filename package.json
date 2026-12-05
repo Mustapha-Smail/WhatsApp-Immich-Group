@@ -1,6 +1,6 @@
 {
   "name": "wa-immich-bridge",
-  "version": "2.7.1",
+  "version": "2.8.0",
   "private": true,
   "description": "Imports photos and videos from a WhatsApp group into an Immich album, and wishes family birthdays",
   "type": "module",

@@ -81,7 +81,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
     return {
       whatsapp: WHATSAPP_LABELS[status.whatsapp.state] ?? status.whatsapp.state,
       nextBirthday: next ? `${joinNames([next.name, ...next.next.groupWith.map(o => o.name)])} · ${countdown(next.next.daysUntil)}` : '—',
-      imported: stats.done,
+      imported: jobs.importedCount(),
       pending: stats.pending + stats.uploaded,
       failed: stats.failed,
       messagesSent: birthdays.sendStats().sent,
@@ -93,6 +93,8 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
     const immich = await status.immich();
     const settings = birthdays.settings();
     const all = birthdays.list();
+    const stats = jobs.stats();
+    stats.done = jobs.importedCount();
     return {
       version, now: now(), startedAt: status.startedAt, timeZone, dryRun: config.dryRun,
       user: req.headers['remote-name'] ?? req.headers['remote-user'] ?? null,
@@ -105,7 +107,7 @@ export function createHttpServer({ config, jobs, birthdays, scheduler, sender, s
         albumUrl: immichPublicUrl && immich.album ? `${immichPublicUrl}/albums/${immich.album.id}` : null,
       },
       uploads: {
-        stats: jobs.stats(), paused: jobs.isPaused(), lastImport: jobs.lastImport(),
+        stats, paused: jobs.isPaused(), lastImport: jobs.lastImport(),
         recentErrors: jobs.recentErrors(5).map(job => ({ id: job.id, status: job.status, attempts: job.attempts, error: job.lastError, takenAt: job.takenAt })),
       },
       backfill: { ...jobs.backfillState(), run: status.backfill },

@@ -239,7 +239,7 @@ The bridge has a web UI (in French) for the family's birthdays and for watching 
 
 | Page | What it does |
 | --- | --- |
-| Tableau de bord | The next birthday, the bridge's status (WhatsApp, Immich, queue, history), photos imported per month, the latest messages. Shows the QR code when WhatsApp needs linking again. |
+| Tableau de bord | The next birthday, the bridge's status (WhatsApp, Immich, queue, history), photos and videos imported per month from WhatsApp and chat exports, the latest messages. Shows the QR code when WhatsApp needs linking again. |
 | Anniversaires | List and year calendar. Add, edit, switch off, test, send now, delete. Import or export a CSV (`Nom;Date;Téléphone;Notes`, dates as `12/03` or `12/03/1990`). |
 | Messages | On/off switch, simulation mode, send window, and the message templates, with a live preview and a "send this preview to me" button. |
 | Historique | Every message sent, simulated or tested, with retry for failures. |
