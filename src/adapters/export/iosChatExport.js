@@ -32,10 +32,7 @@ export async function openIosExport(exportPath) {
   const stat = await fs.promises.stat(exportPath).catch(() => null);
   if (!stat) throw new Error(`Export not found: ${exportPath}`);
   const archive = stat.isDirectory() ? await openFolder(exportPath) : await openZip(exportPath);
-  if (!archive.names.some(name => path.basename(name) === '_chat.txt')) {
-    await archive.close();
-    throw new Error(`${exportPath} is not an iPhone WhatsApp chat export (no _chat.txt)`);
-  }
+  const hasChatFile = archive.names.some(name => path.basename(name) === '_chat.txt');
   const media = [];
   let otherFiles = 0;
   for (const name of archive.names) {
@@ -43,6 +40,10 @@ export async function openIosExport(exportPath) {
     const parsed = parseIosMediaName(name);
     if (parsed) media.push({ name: path.basename(name), ...parsed, open: () => archive.open(name) });
     else otherFiles++;
+  }
+  if (!hasChatFile && !media.length) {
+    await archive.close();
+    throw new Error(`${exportPath} is not an iPhone WhatsApp chat export (no _chat.txt or recognized media)`);
   }
   return { chatName: chatNameFromPath(exportPath), media, otherFiles, close: archive.close };
 }

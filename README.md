@@ -211,6 +211,8 @@ WhatsApp only lets a linked device fetch a group's history up to a limit (`phone
 
 The command shows the group name, how many photos and videos the export contains and their date range, then asks for confirmation (`--yes` skips the question). It works with the ZIP file directly, or with an unzipped folder.
 
+If you split a large export into standalone ZIP parts, run `import-export` on each part. Parts without `_chat.txt` are accepted when they contain recognized iPhone WhatsApp media files.
+
 **What counts as missing.** A photo or video is skipped when any of these is true:
 - an earlier run of the import already uploaded it;
 - Immich already has the exact same file. It's added to the album, not uploaded again;

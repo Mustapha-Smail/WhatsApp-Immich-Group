@@ -77,4 +77,15 @@ describe('openIosExport', () => {
     await assert.rejects(openIosExport(file), /not an iPhone WhatsApp chat export/);
     await assert.rejects(openIosExport(path.join(tempDir(), 'missing.zip')), /not found/);
   });
+
+  it('accepts a split export part with recognized media but no chat transcript', async () => {
+    const file = path.join(tempDir(), 'whatsapp-1.zip');
+    writeZip(file, { '00000005-PHOTO-2023-05-14-18-22-31.jpg': 'jpeg-bytes' });
+    const exp = await openIosExport(file);
+    try {
+      assert.deepEqual(exp.media.map(item => item.name), ['00000005-PHOTO-2023-05-14-18-22-31.jpg']);
+    } finally {
+      await exp.close();
+    }
+  });
 });
