@@ -28,15 +28,29 @@ export class SqliteJobRepository {
       resetBackfill: prepare("DELETE FROM settings WHERE key LIKE 'backfill:%'"),
       getSetting: prepare('SELECT value FROM settings WHERE key = ?'),
       exportItem: prepare('SELECT * FROM export_items WHERE sha1 = ?'),
+      exportedCount: prepare("SELECT COUNT(*) AS count FROM export_items WHERE status IN ('imported', 'in-immich')"),
       recordExportItem: prepare(`INSERT INTO export_items (sha1, name, taken_at, status, asset_id, updated_at)
                                  VALUES (@sha1, @name, @takenAt, @status, @assetId, @updatedAt)
                                  ON CONFLICT(sha1) DO UPDATE SET status = excluded.status, asset_id = excluded.asset_id,
                                    updated_at = excluded.updated_at`),
       bridgeMedia: prepare("SELECT timestamp, mimetype FROM jobs WHERE status != 'failed'"),
-      importsByMonth: prepare(`SELECT strftime('%Y-%m', timestamp, 'unixepoch') AS month,
-                                 SUM(mimetype LIKE 'image/%') AS photos, SUM(mimetype LIKE 'video/%') AS videos
-                               FROM jobs WHERE status = 'done' AND timestamp >= ? GROUP BY month ORDER BY month`),
-      lastImport: prepare("SELECT MAX(timestamp) AS ts FROM jobs WHERE status = 'done'"),
+      importsByMonth: prepare(`SELECT month, SUM(photos) AS photos, SUM(videos) AS videos
+                               FROM (
+                                 SELECT strftime('%Y-%m', timestamp, 'unixepoch') AS month,
+                                   SUM(mimetype LIKE 'image/%') AS photos, SUM(mimetype LIKE 'video/%') AS videos
+                                 FROM jobs WHERE status = 'done' AND timestamp >= ? GROUP BY month
+                                 UNION ALL
+                                 SELECT strftime('%Y-%m', taken_at, 'unixepoch') AS month,
+                                   SUM(name LIKE '%-PHOTO-%') AS photos,
+                                   SUM(name LIKE '%-VIDEO-%' OR name LIKE '%-GIF-%') AS videos
+                                 FROM export_items WHERE status IN ('imported', 'in-immich') AND taken_at >= ? GROUP BY month
+                               )
+                               GROUP BY month ORDER BY month`),
+      lastImport: prepare(`SELECT MAX(timestamp) AS ts FROM (
+                             SELECT MAX(timestamp) AS timestamp FROM jobs WHERE status = 'done'
+                             UNION ALL
+                             SELECT MAX(taken_at) AS timestamp FROM export_items WHERE status IN ('imported', 'in-immich')
+                           )`),
       backfillSettings: prepare("SELECT key, value FROM settings WHERE key LIKE 'backfill:%'"),
       setSetting: prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
                            ON CONFLICT(key) DO UPDATE SET value = excluded.value`),
@@ -104,10 +118,16 @@ export class SqliteJobRepository {
 
   /** Photos and videos imported per month (by send date) since `sinceSeconds`. */
   importsByMonth(sinceSeconds) {
-    return this.#sql.importsByMonth.all(sinceSeconds).map(row => ({ month: row.month, photos: row.photos, videos: row.videos }));
+    return this.#sql.importsByMonth.all(sinceSeconds, sinceSeconds)
+      .map(row => ({ month: row.month, photos: row.photos, videos: row.videos }));
   }
 
-  /** Send time (Unix seconds) of the newest imported media, or null. */
+  /** Number of media items successfully added by either the WhatsApp bridge or chat-export importer. */
+  importedCount() {
+    return this.stats().done + this.#sql.exportedCount.get().count;
+  }
+
+  /** Send time (Unix seconds) of the newest imported media, regardless of source, or null. */
   lastImport() {
     return this.#sql.lastImport.get().ts ?? null;
   }
